@@ -2,7 +2,8 @@
 
 A Streamlit app for analyzing stocks, ETFs, and investment portfolios using Yahoo Finance
 data: historical and year-to-date performance, correlations, portfolio backtesting and
-optimization, and Monte Carlo-style simulation.
+optimization, and Monte Carlo-style simulation. A retirement calculator estimates the
+earliest age a user could stop working.
 
 See [README.md](README.md) for full feature descriptions, methodology, and project structure.
 
@@ -27,9 +28,10 @@ See [README.md](README.md) for full feature descriptions, methodology, and proje
 | 3 | 🔗 Correlation analysis | Static correlation heatmaps for 2–10 tickers and rolling correlation for a pair |
 | 4 | 🖩 Portfolio analysis & optimization | Backtest rebalancing, review risk and drawdowns, optimize with weight caps, and assess allocations on held-out history |
 | 5 | 🎲 Portfolio simulation | Simulate contributions and rebalancing with correlated historical return blocks |
+| 6 | 🌅 Retirement calculator | Estimate the earliest retirement age at a chosen confidence level, with optional Social Security and federal and state income tax |
 
 Pages 4 and 5 share the saved portfolio, and an optimized allocation can be handed off
-from page 4 to page 5.
+from page 4 to page 5. Page 6 stands alone and downloads no market data.
 
 ---
 
@@ -56,4 +58,5 @@ supported and current dependency versions.
 
 - Price return uses split-adjusted close and excludes distributions.
 - Total return uses Yahoo Finance adjusted close as a proxy for reinvested distributions.
+- Income-tax rules for the retirement calculator are stored in `utils/tax_tables.py` and need a yearly update; see [README.md](README.md#updating-the-tax-tables).
 - For informational and educational purposes only; not financial advice.
