@@ -20,7 +20,7 @@ st.markdown("---")
 st.markdown("""
 ### Welcome to the Investment Analyzer!
 
-Powerful tools for exploring and analyzing stocks, ETFs, and investment portfolios—from historical performance and correlations to portfolio optimization and simulation.
+Powerful tools for exploring and analyzing stocks, ETFs, and investment portfolios—from historical performance and correlations to portfolio optimization, simulation, and retirement planning.
 
 #### 📈 Available Analysis Tools
 
@@ -55,6 +55,11 @@ Powerful tools for exploring and analyzing stocks, ETFs, and investment portfoli
 - Explore outcome ranges and probabilities of reaching an ending-value target
 - Export monthly summaries and scenario outcomes with their simulation settings
 
+**6. 🌅 Retirement calculator**
+- Estimate the earliest age you could retire at the confidence level you choose
+- Count Social Security and estimate federal and state income tax, or leave either out
+- Check the chance of success and yearly plan for a specific retirement age
+
 ### 🚀 Getting Started
 
 1. Select an analysis tool from the sidebar
@@ -64,7 +69,7 @@ Powerful tools for exploring and analyzing stocks, ETFs, and investment portfoli
 
 ### 📊 Data Source
 
-All data is sourced from **Yahoo Finance** using the yfinance library. Data includes:
+All market data is sourced from **Yahoo Finance** using the yfinance library. The retirement calculator uses built-in tax tables instead. Market data includes:
 - Daily split-adjusted and dividend-adjusted closing prices
 - Historical data back to the early 2000s (varies by ticker)
 - Real-time updates for current year data

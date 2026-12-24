@@ -1,0 +1,147 @@
+from datetime import date
+from pathlib import Path
+from unittest.mock import patch
+
+import pandas as pd
+import pytest
+from streamlit.testing.v1 import AppTest
+
+from utils.tax_tables import TAX_YEAR
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PAGE = "pages/6_🌅_Retirement_Calculator.py"
+
+
+@pytest.fixture
+def calendar():
+    with patch("utils.retirement_ui.date") as calendar:
+        calendar.today.return_value = date(TAX_YEAR, 7, 1)
+        yield calendar
+
+
+@pytest.fixture
+def app(calendar):
+    app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=30).run()
+    app.switch_page(PAGE).run()
+    assert not app.exception
+    return app
+
+
+def number(app, name):
+    return app.number_input(key=f"retirement_{name}")
+
+
+def metrics(app):
+    assert not app.exception
+    return {metric.label: metric.value for metric in app.metric}
+
+
+def test_defaults_give_an_age_and_federal_tax_without_market_data(app):
+    shown = metrics(app)
+    assert 60 <= int(shown["Earliest age, 90% confidence"]) <= 70
+    assert int(shown["Earliest age, even odds"]) < int(shown["Earliest age, 90% confidence"])
+    assert [label for label in shown if "tax" in label] == [f"Federal tax at {shown['Earliest age, 90% confidence']}"]
+    assert "Choose a state" in app.info[0].value
+    plan = app.dataframe[0].value
+    assert "State income tax" not in plan
+    assert plan.index[-1] == 94 and plan["Year"].iloc[-1] == TAX_YEAR + 54  # The last year before turning 95.
+
+
+def test_state_of_residence_adds_state_tax(app):
+    app.selectbox(key="retirement_state").set_value("CA").run()
+    shown = metrics(app)
+    age = shown["Earliest age, 90% confidence"]
+    assert shown[f"California tax at {age}"] != "$0" and not app.info
+    assert (app.dataframe[0].value["State income tax"] > 0).any()
+    app.selectbox(key="retirement_state").set_value("TX").run()
+    assert "$0" in [value for label, value in metrics(app).items() if label.startswith("Texas tax")]
+    app.selectbox(key="retirement_state").set_value("MD").run()
+    assert any("Maryland counties" in caption.value for caption in app.caption)
+
+
+def test_turning_taxes_off_removes_them_and_never_delays_retirement(app):
+    before = int(metrics(app)["Earliest age, 90% confidence"])
+    app.toggle(key="retirement_taxes").set_value(False).run()
+    shown = metrics(app)
+    assert int(shown["Earliest age, 90% confidence"]) <= before
+    assert not any("tax" in label for label in shown) and "Federal income tax" not in app.dataframe[0].value
+
+
+def test_checking_an_age_shows_its_chance_plan_and_cautions(app):
+    number(app, "target_age").set_value(55).run()
+    shown = metrics(app)
+    assert 0 < int(shown["Chance at 55"].rstrip("%")) < 50
+    assert app.dataframe[0].value.index[0] == 55
+    assert len(app.warning) == 2 and "59½" in app.warning[0].value and "Social Security" in app.warning[1].value
+    number(app, "pretax").set_value(0)
+    number(app, "roth").set_value(100).run()
+    assert len(app.warning) == 2
+    number(app, "roth").set_value(0).run()
+    assert len(app.warning) == 1 and "Social Security" in app.warning[0].value
+    number(app, "current_age").set_value(60).run()
+    assert number(app, "target_age").value is None and not any(label.startswith("Chance at") for label in metrics(app))
+
+
+def test_an_age_just_short_of_the_confidence_level_does_not_appear_to_reach_it(app):
+    just_short = int(metrics(app)["Earliest age, 90% confidence"]) - 1
+    number(app, "target_age").set_value(just_short).run()
+    assert int(metrics(app)[f"Chance at {just_short}"].rstrip("%")) < 90
+
+
+def test_social_security_options(app):
+    with_benefits = int(metrics(app)["Earliest age, 90% confidence"])
+    number(app, "claim_age").set_value(70).run()
+    assert any(r"\$37,200 a year from age 70" in caption.value for caption in app.caption)
+    number(app, "benefit_share").set_value(78).run()
+    assert any(r"\$29,016 a year from age 70" in caption.value for caption in app.caption)
+    app.toggle(key="retirement_social_security").set_value(False).run()
+    assert int(metrics(app)["Earliest age, 90% confidence"]) > with_benefits
+    app.toggle(key="retirement_social_security").set_value(True).run()
+    number(app, "current_age").set_value(66).run()
+    app.checkbox(key="retirement_receiving").set_value(True).run()
+    assert number(app, "benefit_received").value == 2_500
+    assert any(r"\$23,400 a year from age 66" in caption.value for caption in app.caption)
+
+
+def test_enough_savings_means_now_and_too_little_is_explained(app):
+    number(app, "savings").set_value(20_000_000).run()
+    assert metrics(app)["Earliest age, 90% confidence"] == "Now"
+    number(app, "savings").set_value(0)
+    number(app, "income_needed").set_value(300_000).run()
+    assert int(metrics(app)["Earliest age, 90% confidence"]) > 75 and "later than most people can keep working" in app.warning[0].value
+    number(app, "monthly_saving").set_value(0).run()
+    assert metrics(app)["Earliest age, 90% confidence"] == "Not reached"
+    assert "No retirement age reaches 90% confidence" in app.warning[0].value and not app.dataframe
+
+
+def test_account_shares_above_100_percent_are_reported_and_recoverable(app):
+    number(app, "roth").set_value(30).run()
+    assert "more than 100%" in app.error[0].value and not app.metric
+    number(app, "pretax").set_value(50).run()
+    assert not app.error and number(app, "gain").value == 50 and metrics(app)
+
+
+def test_out_of_date_tax_rules_are_flagged(app, calendar):
+    calendar.today.return_value = date(TAX_YEAR + 1, 12, 31)
+    assert not app.run().warning
+    calendar.today.return_value = date(TAX_YEAR + 2, 1, 1)
+    assert "out of date" in app.run().warning[0].value
+
+
+def test_inputs_survive_other_pages_and_portfolio_saves():
+    prices = pd.DataFrame({"Date": pd.to_datetime(["2024-01-02", "2024-01-03", "2024-01-04"]), "Adj Close": [100., 110., 99.]})
+    with patch("utils.portfolio_data.load_daily_ticker_data", return_value=prices) as download, \
+         patch("utils.portfolio_data.load_ticker_currency", return_value="USD"):
+        app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=30).run()
+        app.switch_page(PAGE).run()
+        download.assert_not_called()
+        number(app, "income_needed").set_value(65_000).run()
+        app.selectbox(key="retirement_state").set_value("NY").run()
+        before = metrics(app)
+        app.switch_page("pages/4_🖩_Portfolio_Analysis.py").run()
+        app.button[0].click().run()
+        assert app.success
+        app.switch_page(PAGE).run()
+        assert number(app, "income_needed").value == 65_000 and app.selectbox(key="retirement_state").value == "NY"
+        assert metrics(app) == before

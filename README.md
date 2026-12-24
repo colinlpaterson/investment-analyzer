@@ -2,7 +2,7 @@
 
 [Open the live app](https://investment-analyzer-portfolios.streamlit.app/)
 
-Powerful tools for exploring and analyzing stocks, ETFs, and investment portfolios—from historical performance and correlations to portfolio optimization and simulation.
+Powerful tools for exploring and analyzing stocks, ETFs, and investment portfolios—from historical performance and correlations to portfolio optimization, simulation, and retirement planning.
 
 ## Features
 
@@ -47,6 +47,14 @@ Powerful tools for exploring and analyzing stocks, ETFs, and investment portfoli
 - View percentile bands, ending-value distributions, and probabilities of terminal loss or reaching a target
 - Optionally view ending values in today's money under an inflation assumption
 - Download monthly percentiles and total contributions
+
+### 🌅 Retirement calculator
+- Estimate the earliest age you could retire at the confidence level you choose, across 5,000 simulated market scenarios
+- Enter savings, monthly saving, the income you need, how long the money must last, and an amount to leave behind
+- Optionally count Social Security, adjusted for claiming age and for a possible cut in benefits
+- Optionally estimate federal and state income tax for any state or DC
+- Check the chance of success and the yearly plan for a specific retirement age
+- Download the yearly plan and the chance of success by retirement age
 
 ## Installation
 
@@ -103,6 +111,13 @@ The app will open in your default browser at `http://localhost:8501`
 3. Select or enter the ticker symbols to analyze
 4. Choose the return type, lookback period, and observation frequency
 5. Calculate and explore the heatmap or rolling-correlation chart
+
+**Retirement calculator:**
+1. Navigate to the "Retirement Calculator" page
+2. Enter your age, savings, monthly saving, and the yearly income you will need
+3. Set your Social Security benefit, or turn it off
+4. Choose your state of residence, filing status, and account types to estimate income tax, or turn the estimate off
+5. Read the earliest age for your confidence level, or enter a retirement age to check
 
 **Portfolio setup:**
 1. Open Portfolio Analysis or Portfolio Simulation.
@@ -301,9 +316,63 @@ A failed run never leaves old outcome charts displayed.
 
 Reference: [time-series block bootstraps](https://bashtage.github.io/arch/doc/bootstrap/timeseries-bootstraps.html).
 
+### Retirement calculator methodology
+
+The page finds the earliest age at which savings and Social Security would pay the income
+needed until the plan ends, in at least the chosen share of scenarios (default 90%).
+Results update as inputs change. Amounts are in today's dollars, so saving, income,
+benefits, and the amount left behind are all assumed to rise with inflation.
+
+- **Scenarios:** 5,000 futures of monthly returns, drawn independently from a lognormal
+  distribution around a compound return after inflation (default 4%) and a volatility
+  (default 11%). These are assumptions, not estimates from market history, and real
+  markets have sharper crashes and longer slumps. The seed is fixed, so the same inputs
+  give the same answer.
+- **Cash flow:** saving is added at month-end until retirement. After that, each year's
+  withdrawal is taken in equal month-end amounts. The plan ends on the birthday entered.
+- **Earliest age:** stepping backward from the end of the plan gives the least savings
+  that would have been enough at each age in each scenario. Retiring at an age works when
+  the savings built up by then are at least that much. One pass covers every age because
+  withdrawals depend on neither the markets nor the retirement age.
+- **Social Security:** the benefit at full retirement age is adjusted for claiming age
+  under the rules for the year of birth. Benefits count only once retired, and any
+  excess over the income needed is treated as spent.
+- **Income tax:** each year's withdrawal is raised until the income needed is left after
+  federal and state tax. The estimate covers brackets, standard deductions, amounts for
+  people 65 and over, long-term gains, taxable Social Security, and each state's main
+  retirement-income exclusions. Pre-tax, Roth, and taxable accounts are drawn on in the
+  proportions entered, and pre-tax money is treated as a workplace plan.
+- **Later years:** brackets are assumed to rise with inflation. The income levels at which
+  Social Security becomes taxable are fixed by law, so in today's dollars they shrink by
+  2.5% a year.
+- **Not included:** county and city income tax, itemized deductions, required minimum
+  distributions, the 10% tax on early withdrawals, Medicare premium surcharges, the net
+  investment income tax, spouses of different ages, and changes after a spouse dies.
+
+#### Updating the tax tables
+
+No official feed of federal and state tax rules exists, so `utils/tax_tables.py` holds the
+rules for one tax year. The page names that year and warns once it is two years old. To update it:
+
+1. Change `TAX_YEAR` and the federal amounts, using the inflation adjustments the IRS publishes each autumn.
+2. Change the states whose rates, brackets, deductions, or exclusions have changed.
+3. Replace the expected amounts in `tests/test_income_tax.py` with results from another calculator,
+   such as [PolicyEngine](https://policyengine.org/us), and run the tests.
+
+State figures come from the parameter files of [PolicyEngine-US](https://github.com/PolicyEngine/policyengine-us)
+2.273.0; no code is shared. For 8,380 sample households with 30,000 to 200,000 dollars of
+income, 99.7% of the 2026 state estimates were within 0.5% of income of that model's
+results, leaving out Michigan and Rhode Island cases that are simplified on purpose. The
+figures share a source, so this tests the calculation rather than the figures.
+
+References: [IRS 2026 amounts](https://www.irs.gov/pub/irs-drop/rp-25-32.pdf),
+[Social Security claiming ages](https://www.ssa.gov/oact/quickcalc/early_late.html), and
+[2026 Trustees report](https://www.ssa.gov/oact/TR/2026/II_E_conclu.html).
+
 ## Data Source
 
 This application uses **yfinance** to fetch real-time and historical stock data from Yahoo Finance.
+The retirement calculator uses built-in tax tables and downloads nothing.
 Price return uses split-adjusted close and excludes distributions. Total return uses Yahoo
 Finance adjusted close as a proxy for reinvested dividends and other distributions; it is
 not tax-aware and may differ from an investor's realized return.
@@ -318,7 +387,8 @@ investment-analyzer/
 │   ├── 2_📈_Historical_YTD.py          # Historical YTD analysis
 │   ├── 3_🔗_Correlation_Analysis.py    # Static and rolling correlation
 │   ├── 4_🖩_Portfolio_Analysis.py      # Portfolio backtest, optimization, holdout
-│   └── 5_🎲_Portfolio_Simulation.py    # Block-bootstrap portfolio simulation
+│   ├── 5_🎲_Portfolio_Simulation.py    # Block-bootstrap portfolio simulation
+│   └── 6_🌅_Retirement_Calculator.py   # Earliest retirement age
 ├── utils/
 │   ├── __init__.py
 │   ├── data_fetcher.py                 # Yahoo Finance downloads and ticker validation
@@ -338,7 +408,13 @@ investment-analyzer/
 │   ├── portfolio_ui.py                 # Shared portfolio editor and readiness view
 │   ├── portfolio_analysis_ui.py        # Historical results UI
 │   ├── portfolio_optimization_ui.py    # Optimization UI
-│   └── portfolio_simulation_ui.py      # Simulation UI
+│   ├── portfolio_simulation_ui.py      # Simulation UI
+│   ├── retirement.py                   # Retirement scenarios and earliest-age solver
+│   ├── social_security.py              # Benefit adjustments for claiming age
+│   ├── tax_tables.py                   # Federal and state income-tax rules for one year
+│   ├── income_tax.py                   # Income tax and after-tax withdrawals
+│   ├── retirement_charts.py            # Retirement Plotly charts
+│   └── retirement_ui.py                # Retirement inputs and results
 ├── tests/                              # Offline pytest suite (synthetic data, mocked downloads)
 ├── .github/workflows/tests.yml         # CI on minimum and current dependencies
 ├── requirements.txt                    # Runtime dependencies
@@ -380,6 +456,8 @@ constraint compliance, infeasible caps, single-allocation cases, estimation conv
 solver failures and invalid outputs, and unavailable maximum-Sharpe solutions.
 Simulation tests cover seed reproducibility, shared block dates, end-of-month cash
 flows, rebalancing schedules, loss/target boundaries, handoff, and result invalidation.
+Retirement tests replay every retirement age month by month to check the solver, compare
+constant-return cases with the annuity formula, and check income tax in every state.
 GitHub Actions also checks compatibility with pandas 2.0 and current dependencies.
 
 The shared portfolio foundation lives in `utils/portfolio.py` (validated definitions),
