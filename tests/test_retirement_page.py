@@ -81,6 +81,7 @@ def test_help_names_the_tax_year_and_explains_median_savings(app):
     assert f"federal income tax rules published for {TAX_YEAR}" in federal and f"Georgia income tax rules published for {TAX_YEAR}" in state
     median = json.loads(app.dataframe[0].proto.columns)["Median savings"]
     assert "(?)" in median["label"] and "half of the 5,000 scenarios had more and half had less" in median["help"]
+    assert "the least that 90% of scenarios must keep" in median["help"]
 
 
 def test_turning_taxes_off_removes_them_and_never_delays_retirement(app):

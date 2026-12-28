@@ -237,8 +237,8 @@ def _render_results(plan: RetirementPlan, confidence: float, target_age: int | N
     table = export.loc[shown:plan.end_age - 1, ["Year", *columns, "Median"]].rename(columns={"Median": "Median savings"})
     # Table headings show help when pointed at but have no icon, so this label carries its own question mark.
     median = st.column_config.Column("Median savings (?)", help=(
-        f"Your savings at the start of that age if you retire at {shown}. This is the middle result: half of the {SCENARIOS:,} scenarios had more and half had less. "
-        "Every row uses the same retirement age, so later rows show what is left after earlier withdrawals."))
+        f"Your savings at the start of that age if you retire at {shown}, after growth and withdrawals. This is the middle result: half of the {SCENARIOS:,} scenarios had more and half had less. "
+        f"The amount to leave behind is the least that {confidence:.0%} of scenarios must keep, so the middle result usually ends higher."))
     st.dataframe(table.style.format("${:,.0f}", subset=[*columns, "Median savings"]), column_config={"Median savings": median})
     st.caption(f"Amounts are in each year's dollars. Income needed and Social Security rise {plan.inflation * 100:g}% a year from today. "
                f"Median savings is the middle result across scenarios if you retire at {shown}.")
