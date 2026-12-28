@@ -104,10 +104,19 @@ def test_balances_agree_with_the_chance_of_success():
     balances = balances_by_age(setup, growth, age)
     assert list(balances.index) == list(range(40, 96))
     assert (balances.loc[40] == 300_000).all()
-    assert (balances.diff(axis=1).iloc[:, 1:] >= 0).all(axis=None)
+    assert (balances.iloc[:, :5].diff(axis=1).iloc[:, 1:] >= 0).all(axis=None)
     assert balances.loc[95, "10th percentile"] >= 0 and balances.loc[95, "Median"] > 0
     too_early = balances_by_age(setup, growth, 50)
     assert too_early.loc[95, "Median"] == 0 and (too_early >= 0).all(axis=None)
+
+
+@pytest.mark.parametrize("confidence", [.5, .75, .9, .99])
+def test_savings_at_the_confidence_level_keep_the_legacy_only_from_the_earliest_age(confidence):
+    setup = plan(savings=600_000)
+    growth = market_scenarios(setup)
+    age = earliest_age(retirement_chances(setup, growth), confidence)
+    too_early, in_time = (balances_by_age(setup, growth, retire, confidence)[f"Savings, {confidence:.0%} confidence"].iloc[-1] for retire in (age - 1, age))
+    assert too_early < setup.legacy <= in_time
 
 
 def test_future_dollars_match_playing_the_plan_with_rising_prices():

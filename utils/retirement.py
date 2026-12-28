@@ -135,20 +135,23 @@ def earliest_age(chances: pd.Series, confidence: float) -> int | None:
     return int(reached[0]) if len(reached) else None
 
 
-def balances_by_age(plan: RetirementPlan, growth: np.ndarray, retirement_age: int) -> pd.DataFrame:
+def balances_by_age(plan: RetirementPlan, growth: np.ndarray, retirement_age: int, confidence: float = .9) -> pd.DataFrame:
     """Return percentiles of savings at each birthday when retiring at retirement_age.
 
+    The last column is the least held in the confidence share of scenarios. When the chance
+    of success reaches that confidence, it ends at or above the amount to leave behind.
     Savings that run out stay at zero.
     """
+    percentiles = [10, 25, 50, 75, 90, 100 * (1 - confidence)]
     withdrawals = income_schedule(plan)["Withdrawal"].to_numpy() / 12
     balance = np.full(growth.shape[1], float(plan.savings))
-    rows = [np.full(5, float(plan.savings))]
+    rows = [np.full(len(percentiles), float(plan.savings))]
     for month, factor in enumerate(growth):
         working = month < (retirement_age - plan.current_age) * 12
         balance = np.maximum(balance * factor + (plan.monthly_saving if working else -withdrawals[month // 12]), 0)
         if month % 12 == 11:
-            rows.append(np.percentile(balance, [10, 25, 50, 75, 90]))
+            rows.append(np.percentile(balance, percentiles, method="higher"))  # An actual scenario, so no fewer than the stated share have this much.
     return pd.DataFrame(
-        rows, columns=["10th percentile", "25th percentile", "Median", "75th percentile", "90th percentile"],
+        rows, columns=["10th percentile", "25th percentile", "Median", "75th percentile", "90th percentile", f"Savings, {confidence:.0%} confidence"],
         index=pd.RangeIndex(plan.current_age, plan.end_age + 1, name="Age"),
     )

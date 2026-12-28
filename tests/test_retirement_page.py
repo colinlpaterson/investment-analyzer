@@ -46,7 +46,8 @@ def test_defaults_give_an_age_and_federal_tax_without_market_data(app):
     assert "Choose a state" in app.info[0].value
     plan = app.dataframe[0].value
     assert "State income tax" not in plan
-    assert plan.index[-1] == 94 and plan["Year"].iloc[-1] == TAX_YEAR + 54  # The last year before turning 95.
+    assert plan.index[-1] == 95 and plan["Year"].iloc[-1] == TAX_YEAR + 55
+    assert plan.loc[94].notna().all() and list(plan.columns[plan.loc[95].notna()]) == ["Year", "Median savings", "Savings, 90% confidence"]
 
 
 def test_state_of_residence_adds_state_tax(app):
@@ -71,17 +72,32 @@ def test_inflation_raises_the_yearly_plan_and_delays_retirement(app):
     number(app, "inflation").set_value(4.0).run()
     assert int(metrics(app)["Earliest age, 90% confidence"]) > before
     number(app, "inflation").set_value(0.0).run()
-    plan = app.dataframe[0].value
+    plan = app.dataframe[0].value.loc[:94]
     assert (plan["Income needed"] == 80_000).all() and (plan["Social Security"] == 30_000).all()
 
 
-def test_help_names_the_tax_year_and_explains_median_savings(app):
+def test_yearly_plan_shows_whether_the_amount_to_leave_behind_is_kept(app):
+    number(app, "legacy").set_value(500_000).run()
+    needed = 500_000 * 1.03 ** 55
+    assert any(rf"The last row is the end of the plan, when the \$500,000 to leave behind will be \${needed:,.0f}." in caption.value for caption in app.caption)
+    earliest = int(metrics(app)["Earliest age, 90% confidence"])
+    assert app.dataframe[0].value.loc[95, "Savings, 90% confidence"] >= needed
+    number(app, "target_age").set_value(earliest - 1).run()
+    assert app.dataframe[0].value.loc[95, "Savings, 90% confidence"] < needed
+    number(app, "confidence").set_value(75).run()
+    assert app.dataframe[0].value.loc[95, "Savings, 75% confidence"] >= needed
+
+
+def test_help_explains_the_tax_year_savings_columns_and_volatility(app):
     app.selectbox(key="retirement_state").set_value("GA").run()
     federal, state = (metric.help for metric in app.metric if " tax at " in metric.label)
     assert f"federal income tax rules published for {TAX_YEAR}" in federal and f"Georgia income tax rules published for {TAX_YEAR}" in state
-    median = json.loads(app.dataframe[0].proto.columns)["Median savings"]
+    headings = json.loads(app.dataframe[0].proto.columns)
+    median, low = headings["Median savings"], headings["Savings, 90% confidence"]
     assert "(?)" in median["label"] and "half of the 5,000 scenarios had more and half had less" in median["help"]
     assert "the least that 90% of scenarios must keep" in median["help"]
+    assert low["label"] == "At 90% confidence (?)" and "ends at or above the amount to leave behind" in low["help"]
+    assert "historical average for a mix of 60% US stocks and 40% bonds" in number(app, "volatility").help
 
 
 def test_turning_taxes_off_removes_them_and_never_delays_retirement(app):

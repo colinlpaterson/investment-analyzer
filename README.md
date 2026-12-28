@@ -326,9 +326,12 @@ entered (default 3%). The tax figures, savings chart, and yearly table show futu
 
 - **Scenarios:** 5,000 futures of monthly returns, drawn independently from a lognormal
   distribution around a compound return that includes inflation (default 6%) and a
-  volatility (default 11%). These are assumptions, not estimates from market history, and
-  real markets have sharper crashes and longer slumps. The seed is fixed, so the same
-  inputs give the same answer.
+  volatility (default 11%). Real markets have sharper crashes and longer slumps. The seed
+  is fixed, so the same inputs give the same answer.
+- **Defaults:** 11% volatility is close to the history of 60% US stocks and 40% bonds.
+  Monthly returns give 11.3% a year from July 1926 to November 2018, and 9.5% from 1976,
+  using Fama-French US stock returns and bond returns approximated from Moody's Aaa yields
+  at a five-year duration. The 6% return is an assumption, not an estimate from history.
 - **Inflation:** the calculation runs in today's dollars, growing savings by the real
   return, `(1 + return) / (1 + inflation) - 1`, which is about 2.9% at the defaults.
   Results by age are then raised by inflation from today to the year each age begins.
@@ -338,6 +341,8 @@ entered (default 3%). The tax figures, savings chart, and yearly table show futu
   that would have been enough at each age in each scenario. Retiring at an age works when
   the savings built up by then are at least that much. One pass covers every age because
   withdrawals depend on neither the markets nor the retirement age.
+- **Yearly plan:** shows median savings and the least held in the chosen share of scenarios.
+  At the earliest age, the second ends at or above the amount to leave behind.
 - **Social Security:** the benefit at full retirement age is adjusted for claiming age
   under the rules for the year of birth. Benefits count only once retired, and any
   excess over the income needed is treated as spent.

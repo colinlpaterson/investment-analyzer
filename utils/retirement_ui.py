@@ -127,7 +127,8 @@ def _plan_inputs() -> tuple[RetirementPlan, float, int | None]:
         annual_return = _input(left.number_input, "Return after fees, including inflation (% a year)", "annual_return", 6.0, min_value=-5.0, max_value=20.0, step=.25,
                                help="Compound yearly growth, with nothing taken off for inflation. One point more or less typically moves the answer by two to five years.")
         volatility = _input(right.number_input, "Volatility (% a year)", "volatility", 11.0, min_value=0.0, max_value=50.0, step=.5,
-                            help="How much returns vary from year to year.")
+                            help="How much returns vary from year to year. The default, 11%, is close to the historical average for a mix of 60% US stocks and 40% bonds: "
+                                 "about 11% to 12% since 1926, and 9% to 10% since the 1970s. Use a higher figure if you hold more stocks.")
         plan = RetirementPlan(current_age, end_age, savings, saving, income, legacy, benefit, benefit_age, taxes,
                               annual_return / 100, inflation / 100, volatility / 100, year)
         st.caption(f"With {inflation:g}% inflation, the real return is about {plan.real_return:.1%} a year. "
@@ -229,19 +230,29 @@ def _render_results(plan: RetirementPlan, confidence: float, target_age: int | N
         return
 
     st.subheader(f"Yearly plan if you retire at {shown}")
-    balances = in_future_dollars(balances_by_age(plan, growth, shown), plan)
+    balances = in_future_dollars(balances_by_age(plan, growth, shown, confidence), plan)
     st.plotly_chart(balance_chart(balances, shown), key="retirement_balances")
     columns = ["Income needed", "Social Security", "Withdrawal", *taxes]
     export = balances.join(schedule.loc[shown:, columns])
     export.insert(0, "Year", plan.start_year + np.arange(len(export)))
-    table = export.loc[shown:plan.end_age - 1, ["Year", *columns, "Median"]].rename(columns={"Median": "Median savings"})
-    # Table headings show help when pointed at but have no icon, so this label carries its own question mark.
-    median = st.column_config.Column("Median savings (?)", help=(
-        f"Your savings at the start of that age if you retire at {shown}, after growth and withdrawals. This is the middle result: half of the {SCENARIOS:,} scenarios had more and half had less. "
-        f"The amount to leave behind is the least that {confidence:.0%} of scenarios must keep, so the middle result usually ends higher."))
-    st.dataframe(table.style.format("${:,.0f}", subset=[*columns, "Median savings"]), column_config={"Median savings": median})
+    low = balances.columns[-1]
+    table = export.loc[shown:, ["Year", *columns, "Median", low]].rename(columns={"Median": "Median savings"})
+    # Headings show help when pointed at but have no icon, so two carry their own question marks. Short labels keep every column in view on a laptop.
+    headings = {
+        "Federal income tax": "Federal tax",
+        "State income tax": "State tax",
+        "Median savings": st.column_config.Column("Median savings (?)", help=(
+            f"Your savings at the start of that age if you retire at {shown}, after growth and withdrawals. This is the middle result: half of the {SCENARIOS:,} scenarios had more and half had less. "
+            f"The amount to leave behind is the least that {confidence:.0%} of scenarios must keep, so the middle result usually ends higher.")),
+        low: st.column_config.Column(f"At {confidence:.0%} confidence (?)", help=(
+            f"The least you would have at the start of that age in {confidence:.0%} of scenarios if you retire at {shown}, after growth and withdrawals. "
+            f"When the chance of success is {confidence:.0%} or more, this ends at or above the amount to leave behind.")),
+    }
+    st.dataframe(table.style.format("${:,.0f}", subset=[*columns, "Median savings", low]), column_config=headings, placeholder="")
+    legacy = f", when the {_dollars(plan.legacy)} to leave behind will be {_dollars(plan.legacy * (1 + plan.inflation) ** (plan.end_age - plan.current_age))}" if plan.legacy else ""
     st.caption(f"Amounts are in each year's dollars. Income needed and Social Security rise {plan.inflation * 100:g}% a year from today. "
-               f"Median savings is the middle result across scenarios if you retire at {shown}.")
+               f"If you retire at {shown}, half of scenarios have more than the median savings, and {confidence:.0%} have at least the amount in the last column. "
+               f"The last row is the end of the plan{legacy}.")
     metadata = _plan_metadata(plan)
     st.download_button("Download yearly plan", csv_bytes(export.round(2), {"Retirement age": shown} | metadata), file_name="retirement_yearly_plan.csv", mime="text/csv")
     st.download_button("Download chance by retirement age", csv_bytes((chances * 100).round(2).rename("Chance of success (%)").to_frame(), metadata),
