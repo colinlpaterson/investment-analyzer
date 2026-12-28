@@ -1,9 +1,10 @@
 """Earliest retirement age from simulated market scenarios, independent of Streamlit.
 
-Amounts are in today's dollars, so returns are after inflation. Each scenario grows
-savings month by month. Deposits are made at month-end until retirement, and equal
-withdrawals at month-end after it. A retirement age works in a scenario when savings pay
-every withdrawal and still hold the amount to leave behind at the end of the plan.
+Everything is worked out in today's dollars, so each scenario grows savings by the return
+left after inflation; in_future_dollars converts the results to the money of each year.
+Deposits are made at month-end until retirement, and equal withdrawals at month-end after
+it. A retirement age works in a scenario when savings pay every withdrawal and still hold
+the amount to leave behind at the end of the plan.
 """
 
 from dataclasses import dataclass
@@ -17,15 +18,15 @@ from utils.tax_tables import TAX_YEAR
 
 SCENARIOS = 5_000
 SEED = 42
-INFLATION = .025  # Used only to shrink the fixed-dollar Social Security tax thresholds.
 
 
 @dataclass(frozen=True)
 class RetirementPlan:
-    """What a household has, saves, and needs until its end_age birthday.
+    """What a household has, saves, and needs until its end_age birthday, in today's dollars.
 
-    income_needed is after tax when taxes is set; otherwise it must already cover taxes.
-    annual_benefit is Social Security as claimed, paid from benefit_age.
+    Saving, income, Social Security, and the legacy all rise with inflation. annual_return
+    includes inflation. income_needed is after tax when taxes is set; otherwise it must
+    already cover taxes. annual_benefit is Social Security as claimed, paid from benefit_age.
     """
 
     current_age: int
@@ -37,7 +38,8 @@ class RetirementPlan:
     annual_benefit: float = 0.0
     benefit_age: int = 67
     taxes: TaxProfile | None = None
-    real_return: float = .04
+    annual_return: float = .06
+    inflation: float = .03
     volatility: float = .11
     start_year: int = TAX_YEAR
 
@@ -50,13 +52,20 @@ class RetirementPlan:
         ]:
             if not np.isfinite(amount) or amount < 0:
                 raise ValueError(f"{name} must be zero or more.")
-        if not -.5 < self.real_return <= .5 or not 0 <= self.volatility <= 1:
+        if not -.5 < self.annual_return <= .5 or not 0 <= self.volatility <= 1:
             raise ValueError("Returns must be between -50% and 50%, and volatility between 0% and 100%.")
+        if not 0 <= self.inflation <= .2:
+            raise ValueError("Inflation must be between 0% and 20%.")
 
     @property
     def ages(self) -> pd.RangeIndex:
         """Every whole-year age that starts before the plan ends."""
         return pd.RangeIndex(self.current_age, self.end_age, name="Age")
+
+    @property
+    def real_return(self) -> float:
+        """Yearly growth in what savings can buy, after inflation."""
+        return (1 + self.annual_return) / (1 + self.inflation) - 1
 
 
 def income_schedule(plan: RetirementPlan) -> pd.DataFrame:
@@ -67,21 +76,26 @@ def income_schedule(plan: RetirementPlan) -> pd.DataFrame:
     """
     ages = plan.ages.to_numpy()
     offset = np.arange(len(ages))
-    years = plan.start_year + offset
     needed = np.full(len(ages), float(plan.income_needed))
     benefits = np.where(ages >= plan.benefit_age, float(plan.annual_benefit), 0.0)
     if plan.taxes is None:
         withdrawals, federal, state = np.maximum(needed - benefits, 0), np.zeros(len(ages)), np.zeros(len(ages))
     else:
-        withdrawals, federal, state = withdrawals_with_tax(needed, benefits, ages, years, plan.taxes, (1 + INFLATION) ** -offset)
+        withdrawals, federal, state = withdrawals_with_tax(
+            needed, benefits, ages, plan.start_year + offset, plan.taxes, (1 + plan.inflation) ** -offset)
     return pd.DataFrame({
-        "Year": years, "Income needed": needed, "Social Security": benefits, "Withdrawal": withdrawals,
+        "Income needed": needed, "Social Security": benefits, "Withdrawal": withdrawals,
         "Federal income tax": federal, "State income tax": state,
     }, index=plan.ages)
 
 
+def in_future_dollars(amounts: pd.DataFrame, plan: RetirementPlan) -> pd.DataFrame:
+    """Convert amounts by age from today's dollars to the dollars of the year each age begins."""
+    return amounts.mul((1 + plan.inflation) ** (amounts.index.to_numpy() - plan.current_age), axis=0)
+
+
 def market_scenarios(plan: RetirementPlan, scenarios: int = SCENARIOS, seed: int = SEED) -> np.ndarray:
-    """Return growth of $1 for every month (rows) and scenario (columns).
+    """Return growth after inflation of $1 for every month (rows) and scenario (columns).
 
     Months are independent draws around the plan's compound yearly return.
     """

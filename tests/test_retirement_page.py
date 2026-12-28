@@ -1,3 +1,4 @@
+import json
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -39,7 +40,7 @@ def metrics(app):
 
 def test_defaults_give_an_age_and_federal_tax_without_market_data(app):
     shown = metrics(app)
-    assert 60 <= int(shown["Earliest age, 90% confidence"]) <= 70
+    assert 65 <= int(shown["Earliest age, 90% confidence"]) <= 75
     assert int(shown["Earliest age, even odds"]) < int(shown["Earliest age, 90% confidence"])
     assert [label for label in shown if "tax" in label] == [f"Federal tax at {shown['Earliest age, 90% confidence']}"]
     assert "Choose a state" in app.info[0].value
@@ -58,6 +59,28 @@ def test_state_of_residence_adds_state_tax(app):
     assert "$0" in [value for label, value in metrics(app).items() if label.startswith("Texas tax")]
     app.selectbox(key="retirement_state").set_value("MD").run()
     assert any("Maryland counties" in caption.value for caption in app.caption)
+
+
+def test_inflation_raises_the_yearly_plan_and_delays_retirement(app):
+    assert any("With 3% inflation, the real return is about 2.9% a year" in caption.value for caption in app.caption)
+    before = int(metrics(app)["Earliest age, 90% confidence"])
+    number(app, "target_age").set_value(67).run()
+    first = app.dataframe[0].value.loc[67]
+    assert first["Income needed"] == pytest.approx(80_000 * 1.03 ** 27) and first["Social Security"] == pytest.approx(30_000 * 1.03 ** 27)
+    assert metrics(app)["Federal tax at 67"] == f"${first['Federal income tax']:,.0f}"
+    number(app, "inflation").set_value(4.0).run()
+    assert int(metrics(app)["Earliest age, 90% confidence"]) > before
+    number(app, "inflation").set_value(0.0).run()
+    plan = app.dataframe[0].value
+    assert (plan["Income needed"] == 80_000).all() and (plan["Social Security"] == 30_000).all()
+
+
+def test_help_names_the_tax_year_and_explains_median_savings(app):
+    app.selectbox(key="retirement_state").set_value("GA").run()
+    federal, state = (metric.help for metric in app.metric if " tax at " in metric.label)
+    assert f"federal income tax rules published for {TAX_YEAR}" in federal and f"Georgia income tax rules published for {TAX_YEAR}" in state
+    median = json.loads(app.dataframe[0].proto.columns)["Median savings"]
+    assert "(?)" in median["label"] and "half of the 5,000 scenarios had more and half had less" in median["help"]
 
 
 def test_turning_taxes_off_removes_them_and_never_delays_retirement(app):
@@ -92,16 +115,16 @@ def test_an_age_just_short_of_the_confidence_level_does_not_appear_to_reach_it(a
 def test_social_security_options(app):
     with_benefits = int(metrics(app)["Earliest age, 90% confidence"])
     number(app, "claim_age").set_value(70).run()
-    assert any(r"\$37,200 a year from age 70" in caption.value for caption in app.caption)
+    assert any(r"\$37,200 a year in today's dollars, from age 70" in caption.value for caption in app.caption)
     number(app, "benefit_share").set_value(78).run()
-    assert any(r"\$29,016 a year from age 70" in caption.value for caption in app.caption)
+    assert any(r"\$29,016 a year in today's dollars, from age 70" in caption.value for caption in app.caption)
     app.toggle(key="retirement_social_security").set_value(False).run()
     assert int(metrics(app)["Earliest age, 90% confidence"]) > with_benefits
     app.toggle(key="retirement_social_security").set_value(True).run()
     number(app, "current_age").set_value(66).run()
     app.checkbox(key="retirement_receiving").set_value(True).run()
     assert number(app, "benefit_received").value == 2_500
-    assert any(r"\$23,400 a year from age 66" in caption.value for caption in app.caption)
+    assert any(r"\$23,400 a year in today's dollars, from age 66" in caption.value for caption in app.caption)
 
 
 def test_enough_savings_means_now_and_too_little_is_explained(app):

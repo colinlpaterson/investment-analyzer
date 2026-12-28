@@ -9,11 +9,12 @@ NO_INCOME_TAX = {"AK", "FL", "NV", "NH", "SD", "TN", "TX", "WA", "WY"}
 
 # (joint, age, pre-tax withdrawal, Social Security, long-term gains), then 2026 tax for each from
 # PolicyEngine-US 2.273.0 with 401(k) withdrawals and no Medicare premiums or marketplace credits.
+# DC is worked out by hand from its October 2026 notice, whose senior deduction that release leaves out.
 HOUSEHOLDS = [(False, 60, 60_000, 0, 0), (False, 67, 50_000, 24_000, 0), (True, 67, 80_000, 48_000, 0), (True, 63, 40_000, 0, 40_000)]
 FEDERAL_TAX = (5_020, 5_302, 8_300, 780)
 STATE_TAX = {
     "AK": (0, 0, 0, 0), "AL": (2509, 1695, 2505, 3481), "AR": (1496, 1097, 1454, 686), "AZ": (1098, 645, 790, 945),
-    "CA": (1573, 815, 781, 1097), "CO": (1052, 979, 1113, 343), "CT": (0, 0, 2466, 208), "DC": (2506, 1759, 2363, 2561),
+    "CA": (1573, 815, 781, 1097), "CO": (1052, 979, 1113, 343), "CT": (0, 0, 2466, 208), "DC": (2525, 1417, 1682, 2600),
     "DE": (1849, 1156, 1224, 1484), "FL": (0, 0, 0, 0), "GA": (2246, 0, 0, 0), "HI": (2756, 1942, 2495, 2651), "IA": (0, 0, 0, 216),
     "ID": (1921, 964, 901, 1712), "IL": (0, 0, 0, 1690), "IN": (1740, 1416, 2242, 2301), "KS": (2548, 1943, 2729, 2807),
     "KY": (894, 504, 307, 1165), "LA": (1415, 745, 890, 1630), "MA": (2780, 2245, 3490, 3560), "MD": (2484, 173, 0, 3061),

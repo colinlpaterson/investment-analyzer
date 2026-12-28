@@ -10,7 +10,11 @@ are (income from, marginal rate).
 
 Sources: IRS Revenue Procedure 2025-32 (federal amounts), 26 U.S.C. 86 (taxation of
 Social Security), and Public Law 119-21 (2025-2028 senior deduction). State amounts come
-from state law and forms as recorded in the PolicyEngine-US 2.273.0 parameter files.
+from state law and forms as recorded in the PolicyEngine-US 2.273.0 parameter files, except
+that Arkansas, DC, and Maine follow what their tax agencies had published by December 2026.
+Three 2026 amounts were not published by then and are 2025 amounts raised by inflation:
+Idaho's first bracket, Maryland's joint standard deduction, and the incomes over which
+Maine's pension exclusion phases out.
 """
 
 from dataclasses import dataclass
@@ -119,7 +123,7 @@ STATES: dict[str, StateTax] = {
     "AZ": StateTax(
         "Arizona", _flat(.025), deduction=(16_100, 32_200), age_65_deduction=(2_100, 4_200), senior_bonus=True, gains_taxed=.75),
     "AR": StateTax(
-        "Arkansas", _doubled((0, 0), (5_800, .02), (11_500, .03), (16_500, .034), (27_200, .037)), deduction=(2_520, 5_040),
+        "Arkansas", _doubled((0, 0), (5_600, .02), (11_200, .03), (16_000, .034), (26_400, .037)), deduction=(2_470, 4_940),
         credit=(29, 58), age_65_credit=(29, 58), exclusion=((0, 6_000, 12_000),), gains_taxed=.5),
     "CA": StateTax(
         "California",
@@ -139,7 +143,7 @@ STATES: dict[str, StateTax] = {
         exclusion=((60, 12_500, 25_000),), exclusion_covers_gains=True),
     "DC": StateTax(
         "District of Columbia", _doubled((0, .04), (10_000, .06), (40_000, .065), (60_000, .085), (250_000, .0925), (500_000, .0975), (1_000_000, .1075)),
-        deduction=(15_300, 30_650), age_65_deduction=(2_050, 3_300)),
+        deduction=(15_000, 30_000), age_65_deduction=(2_050, 3_300), senior_bonus=True),
     "FL": StateTax("Florida"),
     "GA": StateTax(
         "Georgia", _flat(.0499), deduction=(15_000, 30_000), exclusion=((62, 35_000, 70_000), (65, 65_000, 130_000)), exclusion_covers_gains=True),
@@ -159,8 +163,8 @@ STATES: dict[str, StateTax] = {
     "KY": StateTax("Kentucky", _flat(.035), deduction=(3_360, 6_720), age_65_credit=(40, 80), exclusion=((0, 31_110, 62_220),)),
     "LA": StateTax("Louisiana", _flat(.03), deduction=(12_838, 25_676), exclusion=((65, 12_324, 24_648),)),
     "ME": StateTax(
-        "Maine", (((0, .058), (27_400, .0675), (64_850, .0715)), ((0, .058), (54_850, .0675), (129_750, .0715))),
-        deduction=ByIncome(((102_250, 20_950), (177_250, 5_250)), ((204_550, 41_900), (354_550, 10_500)), state_income=True),
+        "Maine", (((0, .058), (27_400, .0675), (64_850, .0715), (1_000_000, .0915)), ((0, .058), (54_850, .0675), (129_750, .0715), (1_500_000, .0915))),
+        deduction=ByIncome(((102_250, 21_000), (177_250, 5_300)), ((204_550, 42_000), (354_550, 10_600)), state_income=True),
         age_65_deduction=(2_050, 3_300), exclusion=((59.5, 49_824, 99_648),), exclusion_less_benefits="received",
         exclusion_share=ByIncome(((127_900, 1), (227_900, 0)), ((255_800, 1), (355_800, 0)))),
     "MD": StateTax(

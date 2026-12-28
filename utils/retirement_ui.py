@@ -8,7 +8,7 @@ import streamlit as st
 from utils.income_tax import TaxProfile
 from utils.portfolio_exports import csv_bytes
 from utils.retirement import (
-    INFLATION, SCENARIOS, SEED, RetirementPlan, balances_by_age, earliest_age, income_schedule, market_scenarios, retirement_chances,
+    SCENARIOS, SEED, RetirementPlan, balances_by_age, earliest_age, in_future_dollars, income_schedule, market_scenarios, retirement_chances,
 )
 from utils.retirement_charts import balance_chart, chance_chart
 from utils.social_security import EARLIEST_CLAIM_AGE, LATEST_CLAIM_AGE, claiming_factor
@@ -67,7 +67,7 @@ def _social_security_inputs(current_age: int, year: int) -> tuple[float, int]:
                      help="100% assumes benefits are paid in full. The 2026 Trustees report projects that the program could pay about 78% once its trust fund runs out in late 2032, unless the law changes.")
     benefit = 12 * monthly * factor * counted / 100
     if benefit:
-        st.caption(f"Counted as {_dollars(benefit)} a year from age {claim_age}.")
+        st.caption(f"Counted as {_dollars(benefit)} a year in today's dollars, from age {claim_age}.")
     return benefit, claim_age
 
 
@@ -111,23 +111,27 @@ def _plan_inputs() -> tuple[RetirementPlan, float, int | None]:
         saving = _input(columns[1].number_input, "Monthly saving until you retire ($)", "monthly_saving", 2_500, min_value=0, max_value=10_000_000, step=100,
                         help="Everything you add to savings while working, including employer contributions. Assumed to rise with inflation.")
         income = _input(columns[2].number_input, "Annual income needed in retirement ($)", "income_needed", 80_000, min_value=0, max_value=100_000_000, step=1_000,
-                        help="What you want to spend each year, in today's dollars. Income tax is added on top when the tax estimate is on. Include health costs: insurance until Medicare starts at 65, and Medicare premiums after that.")
+                        help="What you would want to spend each year at today's prices. Income tax is added on top when the tax estimate is on. Include health costs: insurance until Medicare starts at 65, and Medicare premiums after that.")
         legacy = _input(columns[0].number_input, "Amount to leave behind ($)", "legacy", 0, min_value=0, max_value=1_000_000_000, step=10_000,
                         help="Savings that must remain at the end of the plan, in today's dollars.")
         confidence = _input(columns[1].number_input, "Confidence level (%)", "confidence", 90, min_value=50, max_value=99,
                             help="The share of simulated market scenarios in which your money must last. Higher is safer and gives a later age.")
+        inflation = _input(columns[2].number_input, "Inflation (% a year)", "inflation", 3.0, min_value=0.0, max_value=15.0, step=.25,
+                           help="How fast prices rise. The income you need, Social Security, your monthly saving, and the amount you leave behind all grow at this rate from today.")
     with st.container(border=True):
         benefit, benefit_age = _social_security_inputs(current_age, year)
     with st.container(border=True):
         taxes = _tax_inputs()
     with st.expander("Market assumptions"):
         left, right = st.columns(2)
-        real_return = _input(left.number_input, "Return after inflation and fees (% a year)", "real_return", 4.0, min_value=-5.0, max_value=15.0, step=.25,
-                             help="Compound yearly growth. One point more or less typically moves the answer by two to four years.")
+        annual_return = _input(left.number_input, "Return after fees, including inflation (% a year)", "annual_return", 6.0, min_value=-5.0, max_value=20.0, step=.25,
+                               help="Compound yearly growth, with nothing taken off for inflation. One point more or less typically moves the answer by two to five years.")
         volatility = _input(right.number_input, "Volatility (% a year)", "volatility", 11.0, min_value=0.0, max_value=50.0, step=.5,
                             help="How much returns vary from year to year.")
-        st.caption("The defaults suit a mix of about 60% stocks and 40% bonds. The same mix is assumed before and after retirement.")
-    plan = RetirementPlan(current_age, end_age, savings, saving, income, legacy, benefit, benefit_age, taxes, real_return / 100, volatility / 100, year)
+        plan = RetirementPlan(current_age, end_age, savings, saving, income, legacy, benefit, benefit_age, taxes,
+                              annual_return / 100, inflation / 100, volatility / 100, year)
+        st.caption(f"With {inflation:g}% inflation, the real return is about {plan.real_return:.1%} a year. "
+                   "The defaults suit a mix of about 60% stocks and 40% bonds. The same mix is assumed before and after retirement.")
     return plan, confidence / 100, target_age
 
 
@@ -148,8 +152,9 @@ def _plan_metadata(plan: RetirementPlan) -> dict:
         "Current age": plan.current_age, "Plan until age": plan.end_age, "Savings today ($)": plan.savings, "Monthly saving ($)": plan.monthly_saving,
         "Annual income needed ($)": plan.income_needed, "Amount to leave behind ($)": plan.legacy,
         "Social Security ($ a year)": round(plan.annual_benefit, 2), "Social Security from age": plan.benefit_age if plan.annual_benefit else None,
-        "Return after inflation (%)": round(plan.real_return * 100, 2), "Volatility (%)": round(plan.volatility * 100, 2),
-        "Scenarios": SCENARIOS, "Seed": SEED, "Amounts": "Today's dollars",
+        "Return including inflation (%)": round(plan.annual_return * 100, 2), "Inflation (%)": round(plan.inflation * 100, 2),
+        "Volatility (%)": round(plan.volatility * 100, 2), "Scenarios": SCENARIOS, "Seed": SEED,
+        "Amounts entered": "Today's dollars", "Amounts by age": "Future dollars",
     }
     if plan.taxes is None:
         return details | {"Income tax": "Not estimated"}
@@ -160,13 +165,26 @@ def _plan_metadata(plan: RetirementPlan) -> dict:
     }
 
 
+def _tax_estimates(taxes: TaxProfile | None) -> dict[str, tuple[str, str]]:
+    """Return the tax columns to show, each with whose tax it is and what the estimate is based on."""
+    if taxes is None:
+        return {}
+    basis = f"Based on the {{}} income tax rules published for {TAX_YEAR}, with brackets assumed to rise with inflation after that."
+    estimates = {"Federal income tax": ("Federal", basis.format("federal"))}
+    if taxes.state is not None:
+        state = STATES[taxes.state]
+        estimates["State income tax"] = (state.name, basis.format(state.name) if state.brackets else f"{state.name} does not tax retirement income as of {TAX_YEAR}.")
+    return estimates
+
+
 def _render_results(plan: RetirementPlan, confidence: float, target_age: int | None) -> None:
     growth = market_scenarios(plan)
-    schedule = income_schedule(plan)
+    today = income_schedule(plan)
+    schedule = in_future_dollars(today, plan)
     chances = retirement_chances(plan, growth)
     earliest = earliest_age(chances, confidence)
     shown = target_age if target_age is not None else earliest
-    state = STATES[plan.taxes.state].name if plan.taxes is not None and plan.taxes.state is not None else None
+    taxes = _tax_estimates(plan.taxes)
 
     def age_label(age: int | None) -> str:
         return "Not reached" if age is None else "Now" if age == plan.current_age else str(age)
@@ -180,12 +198,11 @@ def _render_results(plan: RetirementPlan, confidence: float, target_age: int | N
         if target_age is not None:
             st.metric(f"Chance at {target_age}", _percent(chances[target_age]), border=True,
                       help="The share of scenarios in which your money lasts if you retire at this age.")
-        if shown is not None and plan.taxes is not None:
-            first = schedule.loc[shown]
-            st.metric(f"Federal tax at {shown}", f"${first['Federal income tax']:,.0f}", border=True,
-                      help=f"Estimated income tax for the first year of retirement, on a withdrawal of {_dollars(first['Withdrawal'])}. Later years are in the table below.")
-            if state is not None:
-                st.metric(f"{state} tax at {shown}", f"${first['State income tax']:,.0f}", border=True, help="Estimated state income tax for the first year of retirement.")
+        if shown is not None:
+            for column, (name, basis) in taxes.items():
+                amount = today.loc[shown, column]
+                first_year = f" This is for the first year of retirement, in that year's dollars. In today's dollars it is {_dollars(amount)}." if amount else ""
+                st.metric(f"{name} tax at {shown}", f"${schedule.loc[shown, column]:,.0f}", border=True, help=basis + first_year)
 
     advice = "Saving more, needing less income, or accepting a lower confidence level would help."
     if earliest is None:
@@ -194,7 +211,7 @@ def _render_results(plan: RetirementPlan, confidence: float, target_age: int | N
         sources = "savings and Social Security" if plan.annual_benefit else "savings"
         after_tax = "" if plan.taxes is None else " after income tax"
         legacy = f" and left at least {_dollars(plan.legacy)}" if plan.legacy else ""
-        st.markdown(f"Retiring at **{earliest}** worked in {_percent(chances[earliest])} of scenarios: "
+        st.markdown(f"Retiring at **{earliest}** worked in {_percent(chances[earliest])} of scenarios. In today's dollars, "
                     f"{sources} paid {_dollars(plan.income_needed)} a year{after_tax} until age {plan.end_age}{legacy}.")
         if earliest > max(LATE_RETIREMENT_AGE, plan.current_age):
             st.warning(f"{earliest} is later than most people can keep working. {advice}")
@@ -212,17 +229,19 @@ def _render_results(plan: RetirementPlan, confidence: float, target_age: int | N
         return
 
     st.subheader(f"Yearly plan if you retire at {shown}")
-    balances = balances_by_age(plan, growth, shown)
+    balances = in_future_dollars(balances_by_age(plan, growth, shown), plan)
     st.plotly_chart(balance_chart(balances, shown), key="retirement_balances")
-    columns = ["Income needed", "Social Security", "Withdrawal"]
-    if plan.taxes is not None:
-        columns += ["Federal income tax"] + (["State income tax"] if state is not None else [])
-    table = schedule.loc[shown:, ["Year", *columns]].join(balances["Median"].rename("Median savings"))
-    st.dataframe(table.style.format("${:,.0f}", subset=[*columns, "Median savings"]))
-    basis = "" if plan.taxes is None else f" Taxes use {TAX_YEAR} rules."
-    st.caption(f"Amounts are in today's dollars for each year of age. Median savings are at the start of the year.{basis}")
-    export = balances.join(table[["Year", *columns]])
-    export["Year"] = plan.start_year + np.arange(len(export))
+    columns = ["Income needed", "Social Security", "Withdrawal", *taxes]
+    export = balances.join(schedule.loc[shown:, columns])
+    export.insert(0, "Year", plan.start_year + np.arange(len(export)))
+    table = export.loc[shown:plan.end_age - 1, ["Year", *columns, "Median"]].rename(columns={"Median": "Median savings"})
+    # Table headings show help when pointed at but have no icon, so this label carries its own question mark.
+    median = st.column_config.Column("Median savings (?)", help=(
+        f"Your savings at the start of that age if you retire at {shown}. This is the middle result: half of the {SCENARIOS:,} scenarios had more and half had less. "
+        "Every row uses the same retirement age, so later rows show what is left after earlier withdrawals."))
+    st.dataframe(table.style.format("${:,.0f}", subset=[*columns, "Median savings"]), column_config={"Median savings": median})
+    st.caption(f"Amounts are in each year's dollars. Income needed and Social Security rise {plan.inflation * 100:g}% a year from today. "
+               f"Median savings is the middle result across scenarios if you retire at {shown}.")
     metadata = _plan_metadata(plan)
     st.download_button("Download yearly plan", csv_bytes(export.round(2), {"Retirement age": shown} | metadata), file_name="retirement_yearly_plan.csv", mime="text/csv")
     st.download_button("Download chance by retirement age", csv_bytes((chances * 100).round(2).rename("Chance of success (%)").to_frame(), metadata),
@@ -236,12 +255,13 @@ def _render_method() -> None:
             "volatility. Real markets have sharper crashes and longer slumps. The same inputs always give the same answer.\n"
             "- **Earliest age:** for each age, a scenario works if the savings built up by then can pay every later withdrawal and still "
             "leave the amount you chose. The chance of success is the share of scenarios that work.\n"
-            "- **Today's dollars:** saving, income, benefits, and the amount left behind are assumed to rise with inflation. Returns are after inflation.\n"
+            "- **Inflation:** you enter amounts in today's dollars. The income you need, Social Security, your monthly saving, and the amount you leave behind "
+            "then rise at your inflation rate. The tax figures, savings chart, and yearly table show the resulting future dollars.\n"
             f"- **Federal tax:** {TAX_YEAR} brackets, standard deduction, extra deductions from age 65, long-term gains rates, and the tax on Social Security.\n"
             f"- **State tax:** each state's {TAX_YEAR} brackets, deductions, retirement-income exclusions, and Social Security rules, in simplified form. "
-            "The figures come from [PolicyEngine](https://policyengine.org/us).\n"
-            f"- **Later years:** brackets are assumed to rise with inflation. The income levels at which Social Security becomes taxable are fixed by law, so in today's dollars "
-            f"they shrink by {INFLATION:.1%} a year. The federal deduction of up to \\$6,000 for people 65 and over ends after 2028.\n"
+            f"Most figures come from [PolicyEngine](https://policyengine.org/us). A few amounts that states had not published for {TAX_YEAR} are estimated from {TAX_YEAR - 1}.\n"
+            "- **Later years:** brackets are assumed to rise with inflation. The income levels at which Social Security becomes taxable are fixed by law, "
+            "so inflation makes more of it taxable over time. The federal deduction of up to \\$6,000 for people 65 and over ends after 2028.\n"
             "- **Social Security:** counted from the age you start benefits, or from retirement if that is later.\n"
             "- **Not included:** county and city income tax, itemized deductions, required minimum distributions, the 10% early-withdrawal tax, "
             "Medicare premium surcharges, the 3.8% net investment income tax, spouses of different ages, and changes after a spouse dies."
