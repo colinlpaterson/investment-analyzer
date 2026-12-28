@@ -16,8 +16,10 @@ def chance_chart(chances: pd.Series, confidence: float, marked_ages: dict[str, i
         x=chances.index, y=chances, mode="lines", line={"width": 2.5, "color": BLUE}, name="Chance of success",
         hovertemplate="Retire at %{x}<br>%{y:.1%} of scenarios work<extra></extra>",
     ))
+    # On a phone this label spans about a third of the line, so it goes on the left wherever the curve is still well below it there.
+    side = "left" if chances.iloc[len(chances) // 3] < confidence - .1 else "right"
     figure.add_hline(y=confidence, line={"dash": "dash", "width": 1, "color": "gray"},
-                     annotation_text=f"{confidence:.0%} confidence", annotation_position="bottom right")
+                     annotation_text=f"{confidence:.0%} confidence", annotation_position=f"bottom {side}")
     for position, (label, age) in enumerate(marked_ages.items()):
         above = position == 0 and age >= chances.index[0] + 5  # Text to the left of the first ages would cover the axis.
         figure.add_trace(go.Scatter(
@@ -47,6 +49,6 @@ def balance_chart(balances: pd.DataFrame, retirement_age: int) -> go.Figure:
     ))
     figure.add_vline(x=retirement_age, line={"dash": "dash", "width": 1, "color": "gray"},
                      annotation_text=f"Retire at {retirement_age}", annotation_position="bottom right")
-    figure.update_layout(height=420, xaxis_title="Age", yaxis_title="Savings (today's dollars)", yaxis_tickformat="$,.0f",
+    figure.update_layout(height=420, xaxis_title="Age", yaxis_title="Savings (future dollars)", yaxis_tickformat="$,.0f",
                          legend={"orientation": "h", "yanchor": "bottom", "y": 1.02}, margin={"l": 10, "r": 10, "t": 25, "b": 10})
     return figure

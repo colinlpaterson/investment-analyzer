@@ -50,10 +50,10 @@ Powerful tools for exploring and analyzing stocks, ETFs, and investment portfoli
 
 ### 🌅 Retirement calculator
 - Estimate the earliest age you could retire at the confidence level you choose, across 5,000 simulated market scenarios
-- Enter savings, monthly saving, the income you need, how long the money must last, and an amount to leave behind
+- Enter savings, monthly saving, the income you need, inflation, how long the money must last, and an amount to leave behind
 - Optionally count Social Security, adjusted for claiming age and for a possible cut in benefits
 - Optionally estimate federal and state income tax for any state or DC
-- Check the chance of success and the yearly plan for a specific retirement age
+- Check the chance of success for a specific retirement age, with a yearly plan that includes inflation
 - Download the yearly plan and the chance of success by retirement age
 
 ## Installation
@@ -114,7 +114,7 @@ The app will open in your default browser at `http://localhost:8501`
 
 **Retirement calculator:**
 1. Navigate to the "Retirement Calculator" page
-2. Enter your age, savings, monthly saving, and the yearly income you will need
+2. Enter your age, savings, monthly saving, the yearly income you will need at today's prices, and inflation
 3. Set your Social Security benefit, or turn it off
 4. Choose your state of residence, filing status, and account types to estimate income tax, or turn the estimate off
 5. Read the earliest age for your confidence level, or enter a retirement age to check
@@ -320,20 +320,29 @@ Reference: [time-series block bootstraps](https://bashtage.github.io/arch/doc/bo
 
 The page finds the earliest age at which savings and Social Security would pay the income
 needed until the plan ends, in at least the chosen share of scenarios (default 90%).
-Results update as inputs change. Amounts are in today's dollars, so saving, income,
-benefits, and the amount left behind are all assumed to rise with inflation.
+Results update as inputs change. Amounts are entered in today's dollars. The income needed,
+Social Security, monthly saving, and the amount left behind all rise at the inflation rate
+entered (default 3%). The tax figures, savings chart, and yearly table show future dollars.
 
 - **Scenarios:** 5,000 futures of monthly returns, drawn independently from a lognormal
-  distribution around a compound return after inflation (default 4%) and a volatility
-  (default 11%). These are assumptions, not estimates from market history, and real
-  markets have sharper crashes and longer slumps. The seed is fixed, so the same inputs
-  give the same answer.
+  distribution around a compound return that includes inflation (default 6%) and a
+  volatility (default 11%). Real markets have sharper crashes and longer slumps. The seed
+  is fixed, so the same inputs give the same answer.
+- **Defaults:** 11% volatility is close to the history of 60% US stocks and 40% bonds.
+  Monthly returns give 11.3% a year from July 1926 to November 2018, and 9.5% from 1976,
+  using Fama-French US stock returns and bond returns approximated from Moody's Aaa yields
+  at a five-year duration. The 6% return is an assumption, not an estimate from history.
+- **Inflation:** the calculation runs in today's dollars, growing savings by the real
+  return, `(1 + return) / (1 + inflation) - 1`, which is about 2.9% at the defaults.
+  Results by age are then raised by inflation from today to the year each age begins.
 - **Cash flow:** saving is added at month-end until retirement. After that, each year's
   withdrawal is taken in equal month-end amounts. The plan ends on the birthday entered.
 - **Earliest age:** stepping backward from the end of the plan gives the least savings
   that would have been enough at each age in each scenario. Retiring at an age works when
   the savings built up by then are at least that much. One pass covers every age because
   withdrawals depend on neither the markets nor the retirement age.
+- **Yearly plan:** shows median savings and the least held in the chosen share of scenarios.
+  At the earliest age, the second ends at or above the amount to leave behind.
 - **Social Security:** the benefit at full retirement age is adjusted for claiming age
   under the rules for the year of birth. Benefits count only once retired, and any
   excess over the income needed is treated as spent.
@@ -343,8 +352,8 @@ benefits, and the amount left behind are all assumed to rise with inflation.
   retirement-income exclusions. Pre-tax, Roth, and taxable accounts are drawn on in the
   proportions entered, and pre-tax money is treated as a workplace plan.
 - **Later years:** brackets are assumed to rise with inflation. The income levels at which
-  Social Security becomes taxable are fixed by law, so in today's dollars they shrink by
-  2.5% a year.
+  Social Security becomes taxable are fixed by law, so inflation makes more of it taxable
+  over time.
 - **Not included:** county and city income tax, itemized deductions, required minimum
   distributions, the 10% tax on early withdrawals, Medicare premium surcharges, the net
   investment income tax, spouses of different ages, and changes after a spouse dies.
@@ -355,15 +364,18 @@ No official feed of federal and state tax rules exists, so `utils/tax_tables.py`
 rules for one tax year. The page names that year and warns once it is two years old. To update it:
 
 1. Change `TAX_YEAR` and the federal amounts, using the inflation adjustments the IRS publishes each autumn.
-2. Change the states whose rates, brackets, deductions, or exclusions have changed.
+2. Change the states whose rates, brackets, deductions, or exclusions have changed, and replace
+   the estimated amounts listed at the top of the file.
 3. Replace the expected amounts in `tests/test_income_tax.py` with results from another calculator,
    such as [PolicyEngine](https://policyengine.org/us), and run the tests.
 
 State figures come from the parameter files of [PolicyEngine-US](https://github.com/PolicyEngine/policyengine-us)
-2.273.0; no code is shared. For 8,380 sample households with 30,000 to 200,000 dollars of
+2.273.0; no code is shared. Arkansas, DC, and Maine then follow what their tax agencies had
+published by December 2026. For 8,160 sample households with 30,000 to 200,000 dollars of
 income, 99.7% of the 2026 state estimates were within 0.5% of income of that model's
-results, leaving out Michigan and Rhode Island cases that are simplified on purpose. The
-figures share a source, so this tests the calculation rather than the figures.
+results. That leaves out DC, whose senior deduction is missing from that release, and
+Michigan and Rhode Island, which are simplified on purpose. The figures mostly share a
+source, so this tests the calculation rather than the figures.
 
 References: [IRS 2026 amounts](https://www.irs.gov/pub/irs-drop/rp-25-32.pdf),
 [Social Security claiming ages](https://www.ssa.gov/oact/quickcalc/early_late.html), and
@@ -457,7 +469,8 @@ solver failures and invalid outputs, and unavailable maximum-Sharpe solutions.
 Simulation tests cover seed reproducibility, shared block dates, end-of-month cash
 flows, rebalancing schedules, loss/target boundaries, handoff, and result invalidation.
 Retirement tests replay every retirement age month by month to check the solver, compare
-constant-return cases with the annuity formula, and check income tax in every state.
+constant-return cases with the annuity formula, replay a plan with rising prices to check
+inflation, and check income tax in every state.
 GitHub Actions also checks compatibility with pandas 2.0 and current dependencies.
 
 The shared portfolio foundation lives in `utils/portfolio.py` (validated definitions),
