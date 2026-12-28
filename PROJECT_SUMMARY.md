@@ -5,7 +5,7 @@ data: historical and year-to-date performance, correlations, portfolio backtesti
 optimization, and Monte Carlo-style simulation. A retirement calculator estimates the
 earliest age a user could stop working.
 
-See [README.md](README.md) for full feature descriptions, methodology, and project structure.
+See [README.md](README.md) for the main methods and code layout.
 
 ---
 
