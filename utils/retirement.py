@@ -7,7 +7,7 @@ it. A retirement age works in a scenario when savings pay every withdrawal and s
 the amount to leave behind at the end of the plan.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -25,8 +25,9 @@ class RetirementPlan:
     """What a household has, saves, and needs until its end_age birthday, in today's dollars.
 
     Saving, income, Social Security, and the legacy all rise with inflation. annual_return
-    includes inflation. income_needed is after tax when taxes is set; otherwise it must
-    already cover taxes. annual_benefit is Social Security as claimed, paid from benefit_age.
+    is compound and includes inflation. income_needed is after tax when taxes is set;
+    otherwise it must already cover taxes. benefits is Social Security as claimed: the age
+    each benefit starts and its amount a year.
     """
 
     current_age: int
@@ -35,13 +36,13 @@ class RetirementPlan:
     monthly_saving: float
     income_needed: float
     legacy: float = 0.0
-    annual_benefit: float = 0.0
-    benefit_age: int = 67
+    benefits: tuple[tuple[int, float], ...] = ()
     taxes: TaxProfile | None = None
     annual_return: float = .06
     inflation: float = .03
-    # Close to the history of 60% US stocks and 40% bonds: 11.3% a year from July 1926 to November 2018, and 9.5% from 1976.
-    # Measured from monthly Fama-French US stock returns, and bond returns approximated from Moody's Aaa yields at a five-year duration.
+    # The standard deviation of monthly log returns times the square root of 12. Measured the same way, 60% US stocks and 40% bonds,
+    # rebalanced monthly, had 11.3% from July 1926 to November 2018 and 9.5% from 1976. Stocks are the Fama-French US market return.
+    # Bond returns are approximated from Moody's Aaa corporate yields at a five-year duration.
     volatility: float = .11
     start_year: int = TAX_YEAR
 
@@ -50,7 +51,7 @@ class RetirementPlan:
             raise ValueError("Your plan must end after your current age and no later than age 110.")
         for name, amount in [
             ("Savings", self.savings), ("Monthly saving", self.monthly_saving), ("Annual income needed", self.income_needed),
-            ("Amount to leave behind", self.legacy), ("Social Security", self.annual_benefit),
+            ("Amount to leave behind", self.legacy), *(("Social Security", amount) for _, amount in self.benefits),
         ]:
             if not np.isfinite(amount) or amount < 0:
                 raise ValueError(f"{name} must be zero or more.")
@@ -66,8 +67,13 @@ class RetirementPlan:
 
     @property
     def real_return(self) -> float:
-        """Yearly growth in what savings can buy, after inflation."""
+        """Compound yearly growth in what savings can buy, after inflation."""
         return (1 + self.annual_return) / (1 + self.inflation) - 1
+
+    @property
+    def average_return(self) -> float:
+        """The arithmetic mean of yearly returns, which volatility lifts above the compound return."""
+        return (1 + self.annual_return) * np.exp(self.volatility ** 2 / 2) - 1
 
 
 def income_schedule(plan: RetirementPlan) -> pd.DataFrame:
@@ -79,7 +85,7 @@ def income_schedule(plan: RetirementPlan) -> pd.DataFrame:
     ages = plan.ages.to_numpy()
     offset = np.arange(len(ages))
     needed = np.full(len(ages), float(plan.income_needed))
-    benefits = np.where(ages >= plan.benefit_age, float(plan.annual_benefit), 0.0)
+    benefits = sum((np.where(ages >= start, float(amount), 0.0) for start, amount in plan.benefits), np.zeros(len(ages)))
     if plan.taxes is None:
         withdrawals, federal, state = np.maximum(needed - benefits, 0), np.zeros(len(ages)), np.zeros(len(ages))
     else:
@@ -99,7 +105,7 @@ def in_future_dollars(amounts: pd.DataFrame, plan: RetirementPlan) -> pd.DataFra
 def market_scenarios(plan: RetirementPlan, scenarios: int = SCENARIOS, seed: int = SEED) -> np.ndarray:
     """Return growth after inflation of $1 for every month (rows) and scenario (columns).
 
-    Months are independent draws around the plan's compound yearly return.
+    Months are independent draws, with log returns centered on the plan's compound return.
     """
     growth = np.random.default_rng(seed).standard_normal((len(plan.ages) * 12, scenarios))
     growth *= plan.volatility / np.sqrt(12)
@@ -107,28 +113,69 @@ def market_scenarios(plan: RetirementPlan, scenarios: int = SCENARIOS, seed: int
     return np.exp(growth, out=growth)
 
 
-def retirement_chances(plan: RetirementPlan, growth: np.ndarray) -> pd.Series:
+def _enough_before(enough: np.ndarray, growth: np.ndarray, withdrawals: np.ndarray) -> np.ndarray:
+    """Return the savings needed before these months to pay the withdrawals and end with enough."""
+    for factor, withdrawal in zip(growth[::-1], withdrawals[::-1]):
+        enough = (enough + withdrawal) / factor
+    return enough
+
+
+def retirement_chances(plan: RetirementPlan, growth: np.ndarray, slump: tuple[int, float] | None = None) -> pd.Series:
     """Return the share of scenarios in which retiring at each age works.
 
     Stepping backward from the end of the plan gives the least savings that would have
     been enough at each age in each scenario. Retiring then works if savings built up by
-    that age are at least that much.
+    that age are at least that much. slump is (years, yearly return after inflation) and
+    replaces the plan's return for that long after retiring, whenever that is.
     """
-    withdrawals = income_schedule(plan)["Withdrawal"].to_numpy() / 12
-    saved = np.empty((len(plan.ages), growth.shape[1]))
+    years = len(plan.ages)
+    withdrawals = np.repeat(income_schedule(plan)["Withdrawal"].to_numpy() / 12, 12)
+    saved = np.empty((years, growth.shape[1]))
     balance = np.full(growth.shape[1], float(plan.savings))
     for month, factor in enumerate(growth):
         if month % 12 == 0:
             saved[month // 12] = balance
         balance = balance * factor + plan.monthly_saving
 
-    chances = np.empty(len(plan.ages))
-    enough = np.full(growth.shape[1], float(plan.legacy))
-    for month in range(len(growth) - 1, -1, -1):
-        enough = (enough + withdrawals[month // 12]) / growth[month]
-        if month % 12 == 0:
-            chances[month // 12] = np.mean(saved[month // 12] >= enough)
-    return pd.Series(chances, index=plan.ages, name="Chance of success")
+    enough = np.empty((years + 1, growth.shape[1]))
+    enough[-1] = plan.legacy
+    for year in reversed(range(years)):
+        months = slice(12 * year, 12 * year + 12)
+        enough[year] = _enough_before(enough[year + 1], growth[months], withdrawals[months])
+    if slump is not None:
+        length, slump_return = slump
+        change = ((1 + slump_return) / (1 + plan.real_return)) ** (1 / 12)
+        for year in range(years):  # Each age reads only later ages, which still hold what is needed without a slump.
+            end = min(year + length, years)
+            months = slice(12 * year, 12 * end)
+            enough[year] = _enough_before(enough[end], growth[months] * change, withdrawals[months])
+    return pd.Series((saved >= enough[:-1]).mean(axis=1), index=plan.ages, name="Chance of success")
+
+
+def sensitivity(plan: RetirementPlan, growth: np.ndarray) -> pd.DataFrame:
+    """Return the chance of success at each retirement age for the plan and one change at a time.
+
+    Every column uses the same draws, so only the change makes a difference. Independent
+    months rarely give a long slump, so the last two columns put one just after retiring.
+    """
+    changes = {
+        "As entered": {},
+        "Return 1 percentage point lower": {"annual_return": plan.annual_return - .01},
+        "Return 1 percentage point higher": {"annual_return": plan.annual_return + .01},
+        "Inflation 1 percentage point higher": {"inflation": plan.inflation + .01},
+        "Inflation 1 percentage point lower": {"inflation": plan.inflation - .01},
+        "Spending 10% higher": {"income_needed": plan.income_needed * 1.1},
+        "Spending 10% lower": {"income_needed": plan.income_needed * .9},
+    }
+    if plan.inflation < .01:
+        del changes["Inflation 1 percentage point lower"]
+    chances = {}
+    for name, change in changes.items():
+        changed = replace(plan, **change)
+        chances[name] = retirement_chances(changed, growth * ((1 + changed.real_return) / (1 + plan.real_return)) ** (1 / 12))
+    chances["No growth after inflation for the first ten years"] = retirement_chances(plan, growth, (10, min(plan.real_return, 0)))
+    chances["30% loss in the first year"] = retirement_chances(plan, growth, (1, .7 / (1 + plan.inflation) - 1))
+    return pd.DataFrame(chances)
 
 
 def earliest_age(chances: pd.Series, confidence: float) -> int | None:
