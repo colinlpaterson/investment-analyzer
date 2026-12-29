@@ -40,6 +40,8 @@ class RetirementPlan:
     taxes: TaxProfile | None = None
     annual_return: float = .06
     inflation: float = .03
+    # Close to the history of 60% US stocks and 40% bonds: 11.3% a year from July 1926 to November 2018, and 9.5% from 1976.
+    # Measured from monthly Fama-French US stock returns, and bond returns approximated from Moody's Aaa yields at a five-year duration.
     volatility: float = .11
     start_year: int = TAX_YEAR
 
