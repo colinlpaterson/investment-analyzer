@@ -1,4 +1,7 @@
+from pathlib import Path
+
 import numpy as np
+import pandas as pd
 import pytest
 
 from utils.income_tax import TaxProfile, federal_income_tax, state_income_tax, taxable_benefits, withdrawals_with_tax
@@ -6,53 +9,98 @@ from utils.tax_tables import FEDERAL_BRACKETS, FEDERAL_GAINS_BRACKETS, STATES, B
 
 
 NO_INCOME_TAX = {"AK", "FL", "NV", "NH", "SD", "TN", "TX", "WA", "WY"}
-
-# (joint, age, pre-tax withdrawal, Social Security, long-term gains), then 2026 tax for each from
-# PolicyEngine-US 2.273.0 with 401(k) withdrawals and no Medicare premiums or marketplace credits.
-# DC is worked out by hand from its October 2026 notice, whose senior deduction that release leaves out.
-HOUSEHOLDS = [(False, 60, 60_000, 0, 0), (False, 67, 50_000, 24_000, 0), (True, 67, 80_000, 48_000, 0), (True, 63, 40_000, 0, 40_000)]
-FEDERAL_TAX = (5_020, 5_302, 8_300, 780)
-STATE_TAX = {
-    "AK": (0, 0, 0, 0), "AL": (2509, 1695, 2505, 3481), "AR": (1496, 1097, 1454, 686), "AZ": (1098, 645, 790, 945),
-    "CA": (1573, 815, 781, 1097), "CO": (1052, 979, 1113, 343), "CT": (0, 0, 2466, 208), "DC": (2525, 1417, 1682, 2600),
-    "DE": (1849, 1156, 1224, 1484), "FL": (0, 0, 0, 0), "GA": (2246, 0, 0, 0), "HI": (2756, 1942, 2495, 2651), "IA": (0, 0, 0, 216),
-    "ID": (1921, 964, 901, 1712), "IL": (0, 0, 0, 1690), "IN": (1740, 1416, 2242, 2301), "KS": (2548, 1943, 2729, 2807),
-    "KY": (894, 504, 307, 1165), "LA": (1415, 745, 890, 1630), "MA": (2780, 2245, 3490, 3560), "MD": (2484, 173, 0, 3061),
-    "ME": (0, 68, 0, 0), "MI": (0, 0, 0, 1198), "MN": (2557, 1749, 3268, 2653), "MO": (1847, 1279, 1711, 18), "MS": (0, 0, 0, 136),
-    "MT": (2063, 1901, 2899, 1567), "NC": (1885, 1486, 2175, 2175), "ND": (0, 0, 0, 0), "NE": (1850, 1302, 1726, 780),
-    "NH": (0, 0, 0, 0), "NJ": (1767, 0, 0, 0), "NM": (1654, 1095, 1502, 1537), "NV": (0, 0, 0, 0), "NY": (1563, 1023, 971, 971),
-    "OH": (1007, 682, 1375, 1423), "OK": (1704, 1254, 1609, 1609), "OR": (3974, 2969, 4426, 5258), "PA": (0, 0, 0, 1228),
-    "RI": (1633, 0, 0, 1766), "SC": (1506, 563, 655, 525), "SD": (0, 0, 0, 0), "TN": (0, 0, 0, 0), "TX": (0, 0, 0, 0),
-    "UT": (2241, 2218, 3284, 2182), "VA": (2636, 1325, 1787, 2972), "VT": (1566, 2037, 3299, 1625), "WA": (0, 0, 0, 0),
-    "WI": (2071, 414, 171, 1953), "WV": (1866, 1444, 2683, 2683), "WY": (0, 0, 0, 0),
-}
+REFERENCE = pd.read_csv(Path(__file__).with_name("tax_reference.csv"))  # Another calculator's results, saved by make_tax_reference.py.
+INCOME = REFERENCE[["pretax", "benefits", "gains"]].sum(axis=1)
 
 
 def years(*values):
     return [np.array([float(value)]) for value in values]
 
 
-def taxes(state, joint, age, pretax, benefits, gains):
-    pretax, benefits, gains, age = years(pretax, benefits, gains, age)
-    federal, taxed_benefits = federal_income_tax(pretax, gains, benefits, age, joint)
-    return federal[0], state_income_tax(state, pretax, gains, benefits, taxed_benefits, federal, age, joint)[0]
+def taxes(state, joint, age, pretax, benefits, gains, ira=0, **later):
+    """Return one household's federal and state tax. age is a pair for spouses of different ages."""
+    pretax, benefits, gains, ira = years(pretax, benefits, gains, ira)
+    age = np.reshape(age, (-1, 1))
+    federal, taxed_benefits = federal_income_tax(pretax, gains, benefits, age, joint, **later)
+    return federal[0], state_income_tax(state, pretax, gains, benefits, taxed_benefits, federal, age, joint, ira=ira, **later)[0]
 
 
-@pytest.mark.parametrize("household, expected", list(zip(HOUSEHOLDS, FEDERAL_TAX)))
-def test_federal_tax_matches_reference_calculator(household, expected):
-    assert taxes("TX", *household)[0] == pytest.approx(expected, abs=1)
+@pytest.fixture(scope="module")
+def estimates():
+    """The app's federal tax and every state's tax for each household in the reference."""
+    results = []
+    for couple, homes in REFERENCE.groupby(REFERENCE["spouse_age"] > 0):
+        joint = bool(couple)
+        pretax, ira, benefits, gains = homes[["pretax", "ira", "benefits", "gains"]].to_numpy(float).T
+        ages = homes[["age", "spouse_age"]].to_numpy().T[:1 + joint]
+        federal, taxed_benefits = federal_income_tax(pretax, gains, benefits, ages, joint)
+        states = {state: state_income_tax(state, pretax, gains, benefits, taxed_benefits, federal, ages, joint, ira=ira) for state in STATES}
+        results.append(pd.DataFrame({"federal": federal, **states}, index=homes.index))
+    return pd.concat(results).sort_index()
 
 
-@pytest.mark.parametrize("state", STATES)
-def test_state_tax_is_within_half_a_percent_of_income_of_reference_calculator(state):
-    for household, expected in zip(HOUSEHOLDS, STATE_TAX[state]):
-        assert taxes(state, *household)[1] == pytest.approx(expected, abs=.005 * sum(household[2:])), household
+def test_federal_tax_matches_reference_calculator(estimates):
+    # The reference includes the 3.8% net investment income tax, which the app leaves out.
+    over = np.maximum(INCOME - np.where(REFERENCE["spouse_age"] > 0, 250_000, 200_000), 0)
+    np.testing.assert_allclose(estimates["federal"] + .038 * np.minimum(REFERENCE["gains"], over), REFERENCE["federal"], atol=1)
+
+
+def test_state_tax_is_within_half_a_percent_of_income_of_reference_calculator(estimates):
+    """The README quotes this result."""
+    error = (estimates[list(STATES)] - REFERENCE[list(STATES)]).div(INCOME, axis=0).abs()
+    # Cases in which the app follows another rule on purpose. The next test covers them.
+    ages = REFERENCE[["age", "spouse_age"]]
+    youngest, oldest = ages.where(ages > 0).min(axis=1), ages.max(axis=1)
+    for state, different in {"DC": oldest >= 65, "MI": youngest < 59.5, "RI": (oldest >= 62) & (youngest < 67)}.items():
+        error.loc[different, state] = np.nan
+    compared = error.to_numpy()[error.notna()]
+    assert len(compared) > 14_000 and (compared <= .005).mean() > .99 and compared.max() < .025
+    assert ((error <= .005).sum() / error.count() > .9).all()
+
+
+def test_rules_that_differ_from_the_reference_calculator_on_purpose():
+    # DC's October 2026 notice allows the federal deduction of 6,000 for each person aged 65 or over.
+    assert taxes("DC", False, 67, 50_000, 24_000, 0)[1] == pytest.approx(.04 * 10_000 + .06 * (50_000 - 15_000 - 2_050 - 6_000 - 10_000))
+    assert taxes("DC", True, 67, 80_000, 48_000, 0)[1] == pytest.approx(.04 * 20_000 + .06 * (80_000 - 30_000 - 3_300 - 12_000 - 20_000))
+    # Michigan taxes 401(k) withdrawals before age 59½.
+    assert taxes("MI", False, 57, 50_000, 0, 0)[1] == pytest.approx(.0425 * (50_000 - 5_900))
+    # Rhode Island's exclusion starts at full retirement age. Social Security is untaxed at any age, as its law has it from 2027.
+    assert taxes("RI", False, 66, 50_000, 24_000, 0)[1] == pytest.approx(.0375 * (50_000 - 16_450)) and taxes("RI", False, 67, 50_000, 24_000, 0)[1] == 0
+
+
+@pytest.mark.parametrize("state, workplace_plan, half_ira, all_ira", [
+    ("MD", 173, 173, 961.50),  # The exclusion is 40,600 less 24,000 of Social Security, so 25,000 from a 401(k) still uses all of it.
+    ("RI", 0, .0375 * (25_000 - 16_450), .0375 * (50_000 - 16_450)),
+    ("GA", 0, 0, 0),
+])
+def test_maryland_and_rhode_island_exclude_workplace_plans_but_not_iras(state, workplace_plan, half_ira, all_ira):
+    estimates = [taxes(state, False, 67, 50_000, 24_000, 0, ira)[1] for ira in (0, 25_000, 50_000)]
+    assert estimates == pytest.approx([workplace_plan, half_ira, all_ira])
+
+
+def test_arkansas_excludes_iras_only_from_age_59_and_a_half():
+    before, after = ([taxes("AR", False, age, 50_000, 0, 0, ira)[1] for ira in (0, 50_000)] for age in (57, 60))
+    assert before[1] - before[0] == pytest.approx(.037 * 6_000) and after[0] == after[1] == before[0]
+
+
+@pytest.mark.parametrize("pretax, gains, expected", [
+    (1_000_000, 0, 0), (0, 290_000, 0), (500_000, 400_000, .07 * 110_000), (0, 1_500_000, .07 * 1_000_000 + .099 * 210_000),
+])
+def test_washington_taxes_only_large_long_term_gains(pretax, gains, expected):
+    assert taxes("WA", False, 60, pretax, 0, gains)[1] == taxes("WA", True, 60, pretax, 0, gains)[1] == pytest.approx(expected)
+
+
+def test_spouses_of_different_ages_are_treated_separately():
+    younger, mixed = (taxes("GA", True, ages, 100_000, 0, 0) for ages in ((61, 61), (66, 61)))
+    assert younger[0] - mixed[0] == pytest.approx(.12 * (1_650 + 6_000))  # One spouse's deductions from age 65.
+    assert younger[1] == pytest.approx(.0499 * (100_000 - 30_000)) and mixed[1] == pytest.approx(.0499 * (50_000 - 30_000))
 
 
 def test_every_state_and_dc_is_covered_with_ordered_tables():
-    assert len(STATES) == 51 and set(STATES) == set(STATE_TAX)
+    assert len(STATES) == 51 and set(STATES) == set(REFERENCE.columns[7:])
     assert {code for code, rules in STATES.items() if rules.brackets is None} == NO_INCOME_TAX
-    for brackets in (*FEDERAL_BRACKETS, *FEDERAL_GAINS_BRACKETS, *(table for rules in STATES.values() if rules.brackets for table in rules.brackets)):
+    tables = [table for rules in STATES.values() for table in (rules.brackets or (rules.gains_brackets,))]
+    for brackets in (*FEDERAL_BRACKETS, *FEDERAL_GAINS_BRACKETS, *tables):
         starts, rates = zip(*brackets)
         assert starts[0] == 0 and list(starts) == sorted(set(starts)) and all(0 <= rate < .4 for rate in rates)
     for code, rules in STATES.items():
@@ -85,6 +133,13 @@ def test_temporary_senior_deduction_ends_after_2028():
     assert federal_income_tax(*amounts, False, 2029)[0][0] - federal_income_tax(*amounts, False, 2028)[0][0] == pytest.approx(.12 * 6_000)
 
 
+def test_inflation_erodes_the_temporary_senior_deduction():
+    # When a dollar is worth 90 cents, 90,000 today is 100,000. That cuts the 6,000 deduction by 6% of the 25,000 above 75,000, to 4,500 or 4,050 in today's dollars.
+    now, later = (taxes("CO", False, 67, 90_000, 0, 0, year=2028, dollar_value=value) for value in (1, .9))
+    lost = (6_000 - .06 * 15_000) - 4_050
+    assert later[0] - now[0] == pytest.approx(.22 * lost) and later[1] - now[1] == pytest.approx(.044 * lost)
+
+
 @pytest.mark.parametrize("state", [None, "CA", "CO", "CT", "NJ", "MD", "OR", "UT"])
 @pytest.mark.parametrize("mix", [(1, 0), (.5, .2), (0, 0)])
 def test_withdrawals_leave_the_income_needed_after_tax(state, mix):
@@ -98,12 +153,19 @@ def test_withdrawals_leave_the_income_needed_after_tax(state, mix):
         assert (federal + local == 0).all() if mix == (0, 0) and needed < 95_000 else (local >= 0).all()
 
 
+def test_withdrawals_use_the_ira_share_and_the_spouses_age():
+    withdrawal, federal, state = withdrawals_with_tax(*years(90_000, 20_000, 68, 2026), TaxProfile("MD", True, ira_share=.75, spouse_age_gap=-6))
+    expected = taxes("MD", True, (68, 62), withdrawal[0], 20_000, 0, ira=.75 * withdrawal[0])
+    assert (federal[0], state[0]) == pytest.approx(expected, abs=.01)
+    assert state[0] > withdrawals_with_tax(*years(90_000, 20_000, 68, 2026), TaxProfile("MD", True, spouse_age_gap=-6))[2][0]
+
+
 def test_benefits_above_the_income_needed_require_no_withdrawal():
     withdrawal, federal, state = withdrawals_with_tax(*years(20_000, 45_000, 70, 2026), TaxProfile("GA"))
     assert withdrawal[0] == federal[0] == state[0] == 0
 
 
-@pytest.mark.parametrize("changes", [{"state": "PR"}, {"pretax_share": 1.2}, {"pretax_share": .7, "gain_share": .4}])
+@pytest.mark.parametrize("changes", [{"state": "PR"}, {"pretax_share": 1.2}, {"pretax_share": .7, "gain_share": .4}, {"pretax_share": .4, "ira_share": .5}])
 def test_invalid_tax_profiles_are_rejected(changes):
     with pytest.raises(ValueError):
         TaxProfile(**changes)

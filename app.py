@@ -56,8 +56,9 @@ Powerful tools for exploring and analyzing stocks, ETFs, and investment portfoli
 - Export monthly summaries and scenario outcomes with their simulation settings
 
 **6. 🌅 Retirement calculator**
-- Estimate the earliest age you could retire at the confidence level you choose
-- Count Social Security and estimate federal and state income tax, or leave either out
+- Estimate the earliest age you could retire under your assumptions, at the confidence level you choose
+- Count Social Security for one person or a couple and estimate federal and state income tax, or leave either out
+- See how the answer changes with returns, inflation, spending, and a poor start to retirement
 - Check the chance of success and yearly plan for a specific retirement age
 
 ### 🚀 Getting Started

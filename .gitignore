@@ -149,6 +149,7 @@ cython_debug/
 
 # Data files (if you want to ignore local data caches)
 *.csv
+!tests/tax_reference.csv
 *.pkl
 *.parquet
 data/

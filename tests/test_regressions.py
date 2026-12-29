@@ -113,7 +113,7 @@ def test_missing_endpoint_is_na_not_an_earlier_return(last_month, january, missi
     assert pd.isna(stats.loc[0, f'{missing_side.title()} Return'])
     assert pd.isna(stats.loc[0, 'Difference'])
     table = format_comparison_table(stats, 2024, 2023, last_month, january)
-    assert table.loc[0, 'Difference'] == 'N/A'
+    assert table.loc[0, 'Difference (pp)'] == 'N/A'
     assert table.iloc[0, 1 if missing_side == 'current' else 2] == 'N/A'
 
 
@@ -122,6 +122,8 @@ def test_comparison_uses_requested_month_even_with_unsorted_series():
     stats = calculate_comparison_statistics(data, 2024, 2023, 8, False)
     assert stats.loc[0, 'Current Return'] == pytest.approx(.2)
     assert stats.loc[0, 'Difference'] == pytest.approx(.1)
+    # 20% against 10% is 10 percentage points higher, not 10%.
+    assert format_comparison_table(stats, 2024, 2023, 8, False).loc[0, 'Difference (pp)'] == '+10.0'
 
 
 def test_historical_page_fetches_baseline_and_displays_selected_year():
@@ -158,3 +160,21 @@ def test_historical_page_can_select_total_return():
     assert not app.exception
     assert app.metric[0].value == '25.0%'
     assert 'Total return' in app.get('plotly_chart')[0].proto.spec
+
+
+def test_comparison_page_reports_differences_in_percentage_points():
+    dates = pd.to_datetime(['2021-12-31', '2022-12-31', '2023-06-30', '2023-12-31', '2024-06-30'])
+    prices = {ticker: pd.DataFrame({'Date': dates, 'Close': closes, 'Adj Close': closes})
+              for ticker, closes in {'AAA': [100., 100., 110., 100., 120.], 'BBB': [100., 100., 130., 100., 105.]}.items()}
+    page = Path(__file__).resolve().parents[1] / 'pages' / '1_📊_Ticker_Comparison.py'
+    with patch('utils.data_fetcher.load_ticker_data', side_effect=lambda ticker, start: prices[ticker]), \
+         patch('utils.ytd_analysis.datetime') as clock, patch('utils.multi_ticker_analysis.determine_comparison_years', return_value=(2024, 2023, 6, False)):
+        clock.now.return_value = datetime(2024, 7, 15)
+        app = AppTest.from_file(str(page))
+        app.session_state['ticker_list'] = ['AAA', 'BBB']
+        app.run()
+        next(button for button in app.button if 'Compare Tickers' in button.label).click().run()
+    assert not app.exception
+    assert app.dataframe[0].value['Difference (pp)'].tolist() == ['+10.0', '-25.0']
+    insights = [element.value for element in app.markdown if 'vs prior period' in element.value]
+    assert insights == ['**📈 Most Improved:** AAA (+10.0 percentage points vs prior period)', '**📉 Biggest Decline:** BBB (-25.0 percentage points vs prior period)']
