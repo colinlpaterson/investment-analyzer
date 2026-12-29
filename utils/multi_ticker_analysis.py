@@ -215,8 +215,8 @@ def format_comparison_table(
         prior_period: stats_df['Prior Return'].apply(
             lambda x: f"{x*100:.1f}%" if not np.isnan(x) else "N/A"
         ),
-        'Difference': stats_df['Difference'].apply(
-            lambda x: f"{x*100:+.1f}%" if not np.isnan(x) else "N/A"
+        'Difference (pp)': stats_df['Difference'].apply(
+            lambda x: f"{x*100:+.1f}" if not np.isnan(x) else "N/A"
         )
     })
     

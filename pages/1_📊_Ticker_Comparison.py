@@ -317,14 +317,14 @@ if analyze_button:
                 if biggest_gain_idx is not None:
                     gain_ticker = stats_df.loc[biggest_gain_idx, "Ticker"]
                     gain_diff = stats_df.loc[biggest_gain_idx, "Difference"] * 100
-                    st.markdown(f"**📈 Most Improved:** {gain_ticker} ({gain_diff:+.1f}% vs prior period)")
+                    st.markdown(f"**📈 Most Improved:** {gain_ticker} ({gain_diff:+.1f} percentage points vs prior period)")
 
                 # Biggest decline
                 biggest_decline_idx = safe_idx(stats_df["Difference"], lambda s: s.idxmin())
                 if biggest_decline_idx is not None:
                     decline_ticker = stats_df.loc[biggest_decline_idx, "Ticker"]
                     decline_diff = stats_df.loc[biggest_decline_idx, "Difference"] * 100
-                    st.markdown(f"**📉 Biggest Decline:** {decline_ticker} ({decline_diff:+.1f}% vs prior period)")
+                    st.markdown(f"**📉 Biggest Decline:** {decline_ticker} ({decline_diff:+.1f} percentage points vs prior period)")
             
             # Export data
             st.subheader("💾 Export Data")
