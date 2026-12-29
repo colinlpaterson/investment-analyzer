@@ -5,6 +5,7 @@ from datetime import date
 import numpy as np
 import pandas as pd
 import streamlit as st
+from pandas.io.formats.style import Styler
 
 from utils.income_tax import TaxProfile
 from utils.portfolio_exports import csv_bytes
@@ -19,6 +20,7 @@ from utils.tax_tables import NO_LIMIT, STATES, TAX_YEAR
 HOUSEHOLDS = ["One person", "A married couple"]
 FILING_STATUSES = ["Single", "Married filing jointly"]
 LATE_RETIREMENT_AGE = 75
+GREEN, RED = "rgba(33, 195, 84, .25)", "rgba(255, 75, 75, .25)"  # See-through, so text stays readable in light and dark themes.
 
 
 def _input(widget, label: str, name: str, default, **options):
@@ -210,8 +212,12 @@ def _tax_estimates(taxes: TaxProfile | None) -> dict[str, tuple[str, str]]:
     return estimates
 
 
-def _sensitivity_table(cases: pd.DataFrame, confidence: float, shown: int | None) -> pd.DataFrame:
-    """Return the earliest age for each case, and its chance of success at the age shown."""
+def _sensitivity_table(cases: pd.DataFrame, confidence: float, shown: int | None) -> Styler:
+    """Return the earliest age for each case, and its chance of success at the age shown.
+
+    The row that raises that chance the most is green, and the row that lowers it the most
+    is red. Rows that show the same chance share the color.
+    """
     entered = earliest_age(cases["As entered"], confidence)
     rows = {}
     for name, chances in cases.items():
@@ -221,7 +227,14 @@ def _sensitivity_table(cases: pd.DataFrame, confidence: float, shown: int | None
                       f"{age} ({abs(later)} year{'s' * (abs(later) > 1)} {'later' if later > 0 else 'earlier'})"}
         if shown is not None:
             rows[name][f"Chance at {shown}"] = _percent(chances[shown])
-    return pd.DataFrame.from_dict(rows, orient="index").rename_axis("One change at a time")
+    table = pd.DataFrame.from_dict(rows, orient="index").rename_axis("One change at a time").reset_index()
+    colors = pd.Series("", index=table.index)
+    if shown is not None:
+        change = table[f"Chance at {shown}"].str.rstrip("%").astype(int)
+        change -= change[0]
+        colors[(change > 0) & (change == change.max())] = f"background-color: {GREEN}"
+        colors[(change < 0) & (change == change.min())] = f"background-color: {RED}"
+    return table.rename(columns="**{}**".format).style.apply(lambda column: colors)  # The asterisks make the headers bold.
 
 
 def _render_results(plan: RetirementPlan, confidence: float, target_age: int | None) -> None:
@@ -267,9 +280,10 @@ def _render_results(plan: RetirementPlan, confidence: float, target_age: int | N
         for caution in _cautions(plan, shown):
             st.warning(caution)
 
-    st.subheader("What would change the answer")
-    st.table(_sensitivity_table(cases, confidence, shown))
-    st.caption("Each row uses the same scenarios. The return you enter includes inflation, so higher inflation leaves less real growth. "
+    st.subheader("What would change the answer (sensitivity analysis)?")
+    st.table(_sensitivity_table(cases, confidence, shown), hide_index=True)
+    colors = "" if shown is None else f"Green marks the largest increase in the chance at {shown}, and red the largest decrease. "
+    st.caption(f"{colors}Each row uses the same scenarios. The return you enter includes inflation, so higher inflation leaves less real growth. "
                "The scenarios draw each month's return independently, so long slumps are rare in them. The last two rows put a poor stretch at the start of retirement, then return to your assumptions.")
 
     marked = {} if earliest is None else {"Earliest": earliest}
@@ -319,7 +333,7 @@ def _render_method() -> None:
             "- **Return and volatility:** the return is a compound (geometric) rate, and volatility is the standard deviation of monthly log returns times √12. "
             "The 11% default is close to 60% US stocks and 40% bonds, rebalanced monthly: 11.3% from July 1926 to November 2018, and 9.5% from 1976. "
             "Stocks are the Fama–French US market return. Bond returns are approximated from Moody's Aaa corporate yields at a five-year duration.\n"
-            "- **Poor start to retirement:** the last two rows of the table lower growth so that savings typically only keep up with inflation for ten years, "
+            "- **Poor start to retirement:** the last two rows of the sensitivity table lower growth so that savings typically only keep up with inflation for ten years, "
             "or typically lose 30% in one year. Returns still vary around that, and later years are unchanged.\n"
             "- **Earliest age:** for each age, a scenario works if the savings built up by then can pay every later withdrawal and still "
             "leave the amount you chose. The chance of success is the share of scenarios that work.\n"
