@@ -63,8 +63,8 @@ Each page explains its calculations in an expandable section. The main choices a
   including 3% inflation, and 11% volatility, which is close to the history of 60% US stocks
   and 40% bonds. The answer is the first age at which savings and Social Security cover
   spending and income tax to the end of the plan in 90% of scenarios. Months are drawn
-  independently, so long slumps are rare. A table shows how the answer changes with return,
-  inflation, spending, and a poor start to retirement.
+  independently, so long slumps are rare. A sensitivity table shows how the answer changes
+  with return, inflation, spending, and a poor start to retirement.
 
 Trading costs and currency conversion are not modeled. Only the retirement calculator
 estimates taxes. It leaves out required minimum distributions, the early-withdrawal tax,

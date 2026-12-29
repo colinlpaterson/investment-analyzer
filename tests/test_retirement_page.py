@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+from utils.retirement_ui import GREEN, RED
 from utils.tax_tables import TAX_YEAR
 
 
@@ -40,6 +41,20 @@ def metrics(app):
 
 def captions(app):
     return " ".join(caption.value for caption in app.caption)
+
+
+def sensitivity(app):
+    """Return the sensitivity table by change, without the asterisks that make its headers bold."""
+    table = app.table[0].value
+    assert all(header.startswith("**") and header.endswith("**") for header in table)
+    return table.rename(columns=lambda header: header.strip("*")).set_index("One change at a time")
+
+
+def colored(app, color):
+    """Return the changes whose whole row has this color in the sensitivity table."""
+    cells = "".join(rule for rule in app.table[0].proto.arrow_data.styler.styles.splitlines() if color in rule)
+    table = sensitivity(app)
+    return [change for row, change in enumerate(table.index) if all(f"_row{row}_col{column}" in cells for column in range(len(table.columns) + 1))]
 
 
 def test_defaults_give_an_age_and_federal_tax_without_market_data(app):
@@ -207,7 +222,7 @@ def test_washington_gains_tax_applies_to_taxable_accounts(app):
 
 
 def test_sensitivity_table_shows_how_the_answer_moves(app):
-    table = app.table[0].value
+    table = sensitivity(app)
     age, chance = table.columns
     earliest = int(metrics(app)["Earliest age, 90% confidence"])
     assert (age, chance) == ("Earliest age, 90% confidence", f"Chance at {earliest}") and table.loc["As entered", age] == str(earliest)
@@ -218,7 +233,21 @@ def test_sensitivity_table_shows_how_the_answer_moves(app):
         assert (int(table.loc[case, chance].rstrip("%")) > int(table.loc["As entered", chance].rstrip("%"))) == better, case
     assert "each month's return independently" in captions(app)
     number(app, "target_age").set_value(60).run()
-    assert app.table[0].value.columns[1] == "Chance at 60" and app.table[0].value.loc["As entered", age] == str(earliest)
+    assert sensitivity(app).columns[1] == "Chance at 60" and sensitivity(app).loc["As entered", age] == str(earliest)
+
+
+def test_sensitivity_table_colors_the_largest_moves_in_chance(app):
+    assert "What would change the answer (sensitivity analysis)?" in [heading.value for heading in app.subheader]
+    for target in (None, 60):
+        number(app, "target_age").set_value(target).run()
+        chances = sensitivity(app).iloc[:, 1].str.rstrip("%").astype(int)
+        assert chances.min() < chances["As entered"] < chances.max()
+        assert colored(app, GREEN) == list(chances.index[chances == chances.max()])
+        assert colored(app, RED) == list(chances.index[chances == chances.min()])
+        assert f"Green marks the largest increase in the chance at {target or metrics(app)['Earliest age, 90% confidence']}, and red the largest decrease" in captions(app)
+    # With this much saved every chance is 100%, so no change stands out.
+    number(app, "savings").set_value(50_000_000).run()
+    assert set(sensitivity(app).iloc[:, 1]) == {"100%"} and colored(app, GREEN) == colored(app, RED) == []
 
 
 def test_enough_savings_means_now_and_too_little_is_explained(app):
@@ -230,7 +259,8 @@ def test_enough_savings_means_now_and_too_little_is_explained(app):
     number(app, "monthly_saving").set_value(0).run()
     assert metrics(app)["Earliest age, 90% confidence"] == "Not reached"
     assert "No retirement age reaches 90% confidence" in app.warning[0].value and not app.dataframe
-    assert app.table[0].value.loc["As entered"].tolist() == ["Not reached"]
+    assert sensitivity(app).loc["As entered"].tolist() == ["Not reached"]
+    assert colored(app, GREEN) == colored(app, RED) == [] and "Green marks" not in captions(app)
 
 
 def test_account_shares_above_100_percent_are_reported_and_recoverable(app):
